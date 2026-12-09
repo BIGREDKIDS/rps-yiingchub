@@ -144,5 +144,28 @@ jobs:
 
       - name: Deploy to GitHub Pages
         id: pages_deploy
+        continue-on-error: true
         if: steps.mirror.outputs.changed == 'true' || github.event_name != 'schedule'
         uses: actions/deploy-pages@v4
+
+      - name: Verify game URL is live
+        if: always()
+        env:
+          PAGES_URL: https://bigredkids.github.io/rps-yiingchub/
+        run: |
+          code="000"
+          for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18; do
+            code=$(curl -sS -L -o /dev/null -w '%{http_code}' "$PAGES_URL" 2>/dev/null || echo "000")
+            echo "check $i -> HTTP $code"
+            [ "$code" = "200" ] && break
+            sleep 10
+          done
+          {
+            echo "## sync-from-host summary"
+            echo "- host: $HOST"
+            echo "- repo: https://github.com/${GITHUB_REPOSITORY}"
+            echo "- game URL: $PAGES_URL (HTTP $code)"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$code" != "200" ]; then
+            echo "::warning::Game URL not live yet (HTTP $code). One-time fix: open repo Settings -> Pages and set Build source to 'GitHub Actions'."
+          fi
