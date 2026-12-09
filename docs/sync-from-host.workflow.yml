@@ -1,0 +1,148 @@
+name: sync-from-host
+
+# Pull the full project from the official live host and commit it here.
+# The host refreshes public/__ghsync/manifest.json on every release
+# (scripts/deploy_publish.sh stage 7/7 -> scripts/gh_sync_payload.py).
+# Triggers: every push to main, manual dispatch, and a 15-minute
+# schedule -- so a release published on the host lands here on its own:
+# main = full source tree, gh-pages + GitHub Pages = playable mirror.
+#
+# NOTE: this file is a template stored under docs/ because the GitHub
+# App token used by the assistant cannot write .github/workflows/*.
+# One-time setup: copy it to .github/workflows/sync-from-host.yml.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+  schedule:
+    - cron: '*/15 * * * *'
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: sync-from-host
+  cancel-in-progress: true
+
+jobs:
+  sync-and-deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.pages_deploy.outputs.page_url }}
+    env:
+      HOST: https://preview-chat-4acab608-b615-48ca-a5fc-6cd01f63aa9a.space-z.ai
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch sync manifest from host
+        run: |
+          set -euo pipefail
+          for i in 1 2 3 4 5; do
+            curl -fsS --max-time 60 "$HOST/__ghsync/manifest.json" -o /tmp/manifest.json && break
+            echo "retry $i"; sleep 3
+          done
+          test -s /tmp/manifest.json
+          python3 -c "import json; m=json.load(open('/tmp/manifest.json')); print('version', m['version'], '| files', len(m['files']), '| live', m['live'])"
+
+      - name: Sync source files -> main
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, hashlib, time, urllib.request
+          m = json.load(open('/tmp/manifest.json'))
+          def fetch(url, tries=4):
+              for i in range(tries):
+                  try:
+                      return urllib.request.urlopen(url, timeout=120).read()
+                  except Exception:
+                      if i == tries - 1:
+                          raise
+                      time.sleep(3)
+          ok = 0
+          for f in m['files']:
+              data = fetch(f['url'])
+              if hashlib.md5(data).hexdigest() != f['md5']:
+                  raise SystemExit('MD5 mismatch: ' + f['dest'])
+              d = os.path.dirname(f['dest'])
+              if d:
+                  os.makedirs(d, exist_ok=True)
+              open(f['dest'], 'wb').write(data)
+              ok += 1
+          print('fetched+verified', ok, 'files (v' + m['version'] + ')')
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "main: already up to date"
+          else
+            VER=$(python3 -c "import json;print(json.load(open('/tmp/manifest.json'))['version'])")
+            git commit -m "chore: sync from official host (v$VER) [skip ci]"
+            git push origin main
+          fi
+
+      - name: Sync game mirror -> gh-pages
+        id: mirror
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, hashlib, time, urllib.request
+          m = json.load(open('/tmp/manifest.json'))
+          def fetch(url, tries=4):
+              for i in range(tries):
+                  try:
+                      return urllib.request.urlopen(url, timeout=120).read()
+                  except Exception:
+                      if i == tries - 1:
+                          raise
+                      time.sleep(3)
+          os.makedirs('/tmp/gp-payload', exist_ok=True)
+          for name, meta in m['gh'].items():
+              data = fetch(meta['url'])
+              if hashlib.md5(data).hexdigest() != meta['md5']:
+                  raise SystemExit('MD5 mismatch: gh/' + name)
+              open('/tmp/gp-payload/' + name, 'wb').write(data)
+          print('gh payload verified:', ', '.join(m['gh'].keys()))
+          PY
+          if git ls-remote --heads origin gh-pages | grep -q refs/heads/gh-pages; then
+            git fetch origin gh-pages
+            git worktree add /tmp/gpw origin/gh-pages
+          else
+            git worktree add --orphan -b gh-pages /tmp/gpw
+          fi
+          cp /tmp/gp-payload/* /tmp/gpw/
+          git -C /tmp/gpw add -A
+          CHANGED=true
+          if git -C /tmp/gpw diff --cached --quiet; then
+            CHANGED=false
+            echo "gh-pages: already up to date"
+          else
+            VER=$(python3 -c "import json;print(json.load(open('/tmp/manifest.json'))['version'])")
+            git -C /tmp/gpw commit -m "chore: game mirror v$VER [skip ci]"
+          fi
+          git -C /tmp/gpw push origin HEAD:gh-pages
+          echo "changed=$CHANGED" >> "$GITHUB_OUTPUT"
+
+      - name: Configure GitHub Pages (auto-enable, idempotent)
+        uses: actions/configure-pages@v5
+        continue-on-error: true
+        with:
+          enablement: true
+
+      - name: Upload game mirror for Pages
+        if: steps.mirror.outputs.changed == 'true' || github.event_name != 'schedule'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: /tmp/gp-payload
+
+      - name: Deploy to GitHub Pages
+        id: pages_deploy
+        if: steps.mirror.outputs.changed == 'true' || github.event_name != 'schedule'
+        uses: actions/deploy-pages@v4
