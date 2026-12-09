@@ -32,15 +32,20 @@ Single-file Thai rock-paper-scissors game (`game.html`) + Android WebView shell 
 - **Old-shell guard**: game detects "in app but no bridge" and walks the user through installing the
   new APK (telemetry `shell_old` + `sh` badge in admin).
 
-## GitHub auto-hosting (fully automatic)
+## GitHub auto-hosting
 
 Every release re-generates `public/__ghsync/manifest.json` (107 source files + gh-pages mirror,
-md5-stamped). The repo's `.github/workflows/sync-from-host.yml` then pulls that manifest, verifies
-each file's md5, commits the source tree to `main`, commits the playable game mirror to `gh-pages`,
-and auto-enables GitHub Pages (gh-pages / root) via the API. No manual step: push a release ->
-`main` + `gh-pages` + Pages all update themselves. Sync commits carry `[skip ci]` and a
-`sync-from-host` concurrency group prevents overlapping runs. A ready-to-use copy of the workflow
-lives at `docs/sync-from-host.workflow.yml` (copy it to `.github/workflows/sync-from-host.yml`).
+md5-stamped). The repo's `.github/workflows/sync-from-host.yml` pulls that manifest, verifies each
+file's md5, commits the source tree to `main`, commits the playable game mirror to `gh-pages`, and
+deploys it to GitHub Pages (`actions/configure-pages` enablement + `actions/deploy-pages`).
+Triggers: push to `main`, manual dispatch, and a 15-minute schedule — a release published on the
+host lands here automatically. Sync commits carry `[skip ci]`; a `sync-from-host` concurrency
+group prevents overlapping runs.
+
+One-time setup: copy `docs/sync-from-host.workflow.yml` to `.github/workflows/sync-from-host.yml`
+(GitHub web UI: Add file → Create new file → paste → commit). That first commit starts the full
+sync and turns Pages on. After that, publishing on the host keeps this repo and the Pages URL
+updated on their own.
 
 ## Deployment
 
