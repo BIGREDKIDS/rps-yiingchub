@@ -1,0 +1,16 @@
+# build artifacts
+node_modules/
+.next/
+out/
+.env
+.env.local
+.env*.local
+apkbuild/
+*.apk
+*.keystore
+__pycache__/
+*.pyc
+.DS_Store
+tsconfig.tsbuildinfo
+next-env.d.ts
+/public/__ghsync/
