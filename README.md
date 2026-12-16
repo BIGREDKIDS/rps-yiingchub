@@ -35,17 +35,20 @@ Single-file Thai rock-paper-scissors game (`game.html`) + Android WebView shell 
 ## GitHub auto-hosting
 
 Every release re-generates `public/__ghsync/manifest.json` (107 source files + gh-pages mirror,
-md5-stamped). The repo's `.github/workflows/sync-from-host.yml` pulls that manifest, verifies each
-file's md5, commits the source tree to `main`, commits the playable game mirror to `gh-pages`, and
-deploys it to GitHub Pages (`actions/configure-pages` enablement + `actions/deploy-pages`).
-Triggers: push to `main`, manual dispatch, and a 15-minute schedule — a release published on the
-host lands here automatically. Sync commits carry `[skip ci]`; a `sync-from-host` concurrency
-group prevents overlapping runs.
+md5-stamped). This repo's `.github/workflows/sync-from-host.yml` pulls that manifest, verifies
+each file's md5, commits the source tree to `main`, commits the playable game mirror to
+`gh-pages`, enables GitHub Pages (legacy build from gh-pages / root) via the REST API, and
+verifies the live game URL. Triggers: push to `main`, manual dispatch, and a 15-minute schedule —
+a release published on the host lands here automatically. Sync commits carry `[skip ci]`.
 
-One-time setup: copy `docs/sync-from-host.workflow.yml` to `.github/workflows/sync-from-host.yml`
-(GitHub web UI: Add file → Create new file → paste → commit). That first commit starts the full
-sync and turns Pages on. After that, publishing on the host keeps this repo and the Pages URL
-updated on their own.
+### One-time setup (paste once, ~1 minute)
+
+1. Open https://github.com/BIGREDKIDS/rps-yiingchub/new/main?filename=.github/workflows/sync-from-host.yml
+2. Paste the full content of [`docs/sync-from-host.workflow.yml`](docs/sync-from-host.workflow.yml) and commit.
+3. The first Actions run syncs everything and enables Pages automatically. Only if the API refuses,
+   do the one-time toggle: Settings → Pages → Build and deployment → Source: "Deploy from a
+   branch" → Branch: `gh-pages`, Folder: `/ (root)` → Save. From then on every release stays
+   fully automatic. Game URL: https://bigredkids.github.io/rps-yiingchub/
 
 ## Deployment
 
