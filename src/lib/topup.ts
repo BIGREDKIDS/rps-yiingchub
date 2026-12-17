@@ -1,0 +1,25 @@
+/* ═══ v9.23 — ระบบซื้อเหรียญ: แพ็กเกจกลาง (เกม + API + แดชบอร์ด ใช้แหล่งเดียวกัน) ═══
+   ผู้เล่นจ่ายผ่าน QR PromptPay → แนบสลิป → แอดมินตรวจในแดชบอร์ด → อนุมัติ = ส่งเหรียญ
+   (เหรียญส่งผ่านระบบ Grant เดิม — เกมได้รับใน heartbeat ≤45 วิ พร้อมแจ้งเตือน) */
+
+export type TopupPkg = {
+  id: string;      // รหัสอ้างอิง ส่งไป-กลับจากเกม
+  thb: number;     // ราคา (บาท)
+  coins: number;   // เหรียญที่ได้รับ
+  bonus?: number;  // % โบนัส (แสดงป้ายในเกม)
+};
+
+export const TOPUP_PACKAGES: TopupPkg[] = [
+  { id: "p49",  thb: 49,  coins: 500 },
+  { id: "p99",  thb: 99,  coins: 1200, bonus: 20 },
+  { id: "p199", thb: 199, coins: 2600, bonus: 30 },
+  { id: "p399", thb: 399, coins: 5600, bonus: 40 },
+];
+
+export function findPkg(id: string): TopupPkg | null {
+  return TOPUP_PACKAGES.find(p => p.id === id) || null;
+}
+
+/* จำกัดขนาดสลิป (data URL) — เกมย่อเป็น JPEG ≤ 900px ก่อนส่งเสมอ */
+export const SLIP_MAX_CHARS = 900_000; // ~675KB ไบนารี
+export const SLIP_PREFIX_RE = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/;

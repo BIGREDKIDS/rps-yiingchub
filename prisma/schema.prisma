@@ -1,0 +1,131 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ═══ RPS Admin Dashboard (v1 — Task 25) ═══
+
+model Setting {
+  key   String @id
+  value String
+}
+
+model AdminSession {
+  token     String   @id
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+}
+
+model TelemetryEvent {
+  id        Int      @id @default(autoincrement())
+  cid       String
+  v         String
+  t         String // boot | match | shell_old
+  mode      String?
+  res       String? // win | lose | draw (match only)
+  c         String? // v9.28 — extra payload JSON: boot {sh} · shell_old {f,sh}
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([cid])
+  @@index([t])
+}
+
+model AuditLog {
+  id        Int      @id @default(autoincrement())
+  action    String
+  detail    String?
+  ip        String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+// ═══ v9.19 — ผู้เล่นออนไลน์ + ระบบให้เหรียญ ═══
+
+model Player {
+  cid       String   @id
+  name      String?
+  avatar    String?
+  coins     Int?
+  level     Int?
+  wins      Int?
+  matches   Int?
+  version   String?
+  mode      String?
+  firstSeen DateTime @default(now())
+  lastSeen  DateTime @default(now())
+
+  @@index([lastSeen])
+}
+
+model Grant {
+  id          Int       @id @default(autoincrement())
+  cid         String
+  amount      Int
+  note        String?
+  createdBy   String?   // "dashboard" | source
+  createdAt   DateTime  @default(now())
+  deliveredAt DateTime?
+
+  @@index([cid])
+  @@index([deliveredAt])
+}
+
+// ═══ v9.20 — ทัวร์นาเมนต์ออนไลน์ (จับคู่ผ่านเซิร์ฟเวอร์ เล่นแมตช์จริงผ่าน ntfy room) ═══
+
+model Tour {
+  id        String   @id // รหัสทัวร์ 6 ตัว
+  status    String   @default("open") // open | running | done
+  size      Int      @default(4) // 4 หรือ 8 ช่อง (ผู้เล่นน้อยกว่านั้น = รับบาย)
+  players   String   @default("[]") // JSON [{cid,name,avatar,lv,seed}]
+  winnerCid String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, updatedAt])
+}
+
+// ═══ v9.23 — ระบบซื้อเหรียญ (จ่ายผ่าน QR PromptPay + แนบสลิป → แอดมินอนุมัติส่งเหรียญ) ═══
+
+model CoinOrder {
+  id        Int       @id @default(autoincrement())
+  cid       String
+  name      String?   // ชื่อผู้เล่นตอนสั่งซื้อ (อ้างอิงง่ายในแดชบอร์ด)
+  pkg       String    // รหัสแพ็กเกจ เช่น p49 (อ้างอิง src/lib/topup.ts)
+  coins     Int       // จำนวนเหรียญที่จะส่ง
+  priceThb  Int       // ราคาที่ผู้เล่นจ่าย (บาท)
+  slip      String?   // สลิป (data:image/jpeg;base64,... ย่อแล้วจากเกม)
+  status    String    @default("pending") // pending | approved | rejected
+  adminNote String?
+  createdAt DateTime  @default(now())
+  decidedAt DateTime? // เวลาที่แอดมินตัดสินใจ
+  grantedAt DateTime? // เวลาที่เหรียญเข้าระบบส่ง (Grant)
+
+  @@index([status, createdAt])
+  @@index([cid])
+}
+
+model TourMatch {
+  id        Int      @id @default(autoincrement())
+  tourId    String
+  round     Int // 1 = รอบแรก
+  mslot     Int // ลำดับแมตช์ในรอบนั้น
+  cidA      String
+  nameA     String?
+  avA       String?
+  cidB      String? // null = รับบาย (ผ่านอัตโนมัติ)
+  nameB     String?
+  avB       String?
+  room      String? // รหัสห้อง ntfy สำหรับแมตช์สด
+  winnerCid String?
+  reports   String   @default("[]") // JSON [{cid,winner,ts}]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([tourId])
+}

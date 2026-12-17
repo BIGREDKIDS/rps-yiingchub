@@ -1,0 +1,10 @@
+{
+  "version": "9.29.0",
+  "notes": "ทดสอบ",
+  "html": {
+    "url": "index.html"
+  },
+  "apk": {
+    "url": "RPS-App.apk"
+  }
+}

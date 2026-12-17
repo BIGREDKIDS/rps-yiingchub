@@ -1,16 +1,36 @@
-# build artifacts
+# Dependencies / build
 node_modules/
 .next/
 out/
-.env
-.env.local
-.env*.local
-apkbuild/
-*.apk
-*.keystore
-__pycache__/
-*.pyc
-.DS_Store
-tsconfig.tsbuildinfo
+*.tsbuildinfo
 next-env.d.ts
-/public/__ghsync/
+
+# Secrets — NEVER commit
+.env
+.env.*
+*.env
+!*.env.example
+
+# Database (contains real player data)
+prisma/*.db
+prisma/*.db-journal
+prisma/*.db-wal
+prisma/*.db-shm
+*.sqlite
+
+# Android keystore + build artifacts (secrets)
+apkbuild/
+*.keystore
+*.jks
+
+# Local screenshots / backups / scratch
+download/
+*.png
+!docs/**/*.png
+scripts/_stripped.txt
+scripts/game_v*_backup.html
+scripts/test_*.png
+
+# OS / editor
+.DS_Store
+Thumbs.db
