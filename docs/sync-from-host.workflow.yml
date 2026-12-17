@@ -10,6 +10,11 @@ name: sync-from-host
 #   gh-pages = playable game mirror (index.html) -> GitHub Pages
 # The job also enables GitHub Pages (legacy build from gh-pages / root)
 # through the REST API, so no manual step is ever required.
+#
+# NOTE: the preview proxy in front of the host rate-limits request bursts
+# (HTTP 420/429) with a sticky penalty window. The sync therefore uses a
+# single payload.tar.gz bundle (manifest + bundle = 2 requests total);
+# a paced per-file fallback is kept for manifests without a bundle entry.
 
 on:
   push:
@@ -45,42 +50,111 @@ jobs:
       - name: Pull sync manifest from official host
         run: |
           set -e
-          for i in 1 2 3 4 5; do
+          for i in 1 2 3 4 5 6; do
             curl -fsS --max-time 30 "$HOST/__ghsync/manifest.json" -o /tmp/manifest.json && break
-            echo "retry $i"; sleep 5
+            echo "retry $i"; sleep $((10 * i))
           done
           test -s /tmp/manifest.json
-          python3 -c "import json;m=json.load(open('/tmp/manifest.json'));print('version',m['version'],'files',len(m['files']),'live',m['live'])"
+          python3 -c "import json;m=json.load(open('/tmp/manifest.json'));print('version',m['version'],'bundle',bool(m.get('bundle')),'files',len(m['files']),'live',m['live'])"
 
       - name: Sync source files -> main
         run: |
           set -e
           python3 - <<'PY'
-          import json, os, hashlib, time, urllib.request
+          import json, os, hashlib, time, random, tarfile, urllib.request
 
           m = json.load(open('/tmp/manifest.json'))
 
-          def fetch(url, tries=5):
+          def fetch(url, tries=8, timeout=300):
               last = None
               for i in range(tries):
                   try:
-                      return urllib.request.urlopen(url, timeout=120).read()
+                      req = urllib.request.Request(url, headers={"User-Agent": "rps-sync/1.0"})
+                      return urllib.request.urlopen(req, timeout=timeout).read()
                   except Exception as e:
                       last = e
-                      time.sleep(2 * (i + 1))
-              raise SystemExit(f"fetch failed: {url} ({last})")
+                      wait = min(60.0, 10.0 * (i + 1)) + random.uniform(0, 5)
+                      print("  retry %d/%d in %.0fs (%s)" % (i + 1, tries, wait, e))
+                      time.sleep(wait)
+              raise SystemExit("fetch failed after %d tries: %s (%s)" % (tries, url, last))
 
-          ok = 0
-          for f in m["files"]:
-              data = fetch(f["url"])
-              if hashlib.md5(data).hexdigest() != f["md5"]:
-                  raise SystemExit("MD5 mismatch: " + f["dest"])
-              d = os.path.dirname(f["dest"])
-              if d:
-                  os.makedirs(d, exist_ok=True)
-              open(f["dest"], "wb").write(data)
-              ok += 1
-          print("fetched+verified", ok, "files (v" + m["version"] + ")")
+          os.makedirs("/tmp/gp-payload", exist_ok=True)
+          bundle = m.get("bundle")
+          if bundle:
+              # preferred path: ONE request for the whole tree (proxy rate-limits bursts)
+              data = fetch(bundle["url"])
+              if hashlib.md5(data).hexdigest() != bundle["md5"]:
+                  raise SystemExit("MD5 mismatch: payload.tar.gz")
+              open("/tmp/payload.tar.gz", "wb").write(data)
+              os.makedirs("/tmp/bundle", exist_ok=True)
+              with tarfile.open("/tmp/payload.tar.gz", "r:gz") as tf:
+                  for member in tf.getmembers():
+                      if member.name.startswith("/") or ".." in member.name.split("/"):
+                          raise SystemExit("unsafe member: " + member.name)
+                  tf.extractall("/tmp/bundle")
+              meta = json.load(open("/tmp/bundle/meta.json"))
+              if meta["version"] != m["version"]:
+                  raise SystemExit("bundle version mismatch: %s != %s" % (meta["version"], m["version"]))
+              ok = 0
+              for f in meta["files"]:
+                  p = "/tmp/bundle/tree/" + f["dest"]
+                  if hashlib.md5(open(p, "rb").read()).hexdigest() != f["md5"]:
+                      raise SystemExit("MD5 mismatch: " + f["dest"])
+                  d = os.path.dirname(f["dest"])
+                  if d:
+                      os.makedirs(d, exist_ok=True)
+                  open(f["dest"], "wb").write(open(p, "rb").read())
+                  ok += 1
+              for name, gmd5 in meta["gh"].items():
+                  p = "/tmp/bundle/gh/" + name
+                  if hashlib.md5(open(p, "rb").read()).hexdigest() != gmd5:
+                      raise SystemExit("MD5 mismatch: gh/" + name)
+                  open("/tmp/gp-payload/" + name, "wb").write(open(p, "rb").read())
+              print("bundle verified:", ok, "files (v" + m["version"] + ") -- single fetch")
+          else:
+              # fallback: paced per-file fetch (manifests without a bundle entry)
+              PACE = 1.0
+
+              def fetch_paced(url, tries=12):
+                  global PACE
+                  last = None
+                  for i in range(tries):
+                      try:
+                          req = urllib.request.Request(url, headers={"User-Agent": "rps-sync/1.0"})
+                          return urllib.request.urlopen(req, timeout=120).read()
+                      except Exception as e:
+                          last = e
+                          code = getattr(e, "code", None)
+                          if code in (420, 429):
+                              PACE = min(15.0, PACE * 2.5)
+                              wait = min(75.0, 15.0 + 10.0 * i) + random.uniform(0, 5)
+                          else:
+                              wait = min(30.0, 3.0 * (2 ** min(i, 3))) + random.uniform(0, 2)
+                          print("  retry %d/%d %s in %.0fs (%s)" % (i + 1, tries, url.rsplit('/', 1)[-1], wait, e))
+                          time.sleep(wait)
+                  raise SystemExit("fetch failed after %d tries: %s (%s)" % (tries, url, last))
+
+              ok = 0
+              total = len(m["files"])
+              for f in m["files"]:
+                  data = fetch_paced(f["url"])
+                  if hashlib.md5(data).hexdigest() != f["md5"]:
+                      raise SystemExit("MD5 mismatch: " + f["dest"])
+                  d = os.path.dirname(f["dest"])
+                  if d:
+                      os.makedirs(d, exist_ok=True)
+                  open(f["dest"], "wb").write(data)
+                  ok += 1
+                  if ok % 25 == 0:
+                      print("  ...%d/%d files (pace %.1fs)" % (ok, total, PACE))
+                  if ok < total:
+                      time.sleep(PACE)
+              for name, gmeta in m["gh"].items():
+                  data = fetch_paced(gmeta["url"])
+                  if hashlib.md5(data).hexdigest() != gmeta["md5"]:
+                      raise SystemExit("MD5 mismatch: gh/" + name)
+                  open("/tmp/gp-payload/" + name, "wb").write(data)
+              print("fetched+verified", ok, "files (v" + m["version"] + ") [paced fallback]")
           PY
           VER=$(python3 -c "import json;print(json.load(open('/tmp/manifest.json'))['version'])")
           git config user.name "github-actions[bot]"
@@ -98,27 +172,37 @@ jobs:
         run: |
           set -e
           python3 - <<'PY'
-          import json, os, hashlib, time, urllib.request
+          import json, os, hashlib, time, random, urllib.request
 
           m = json.load(open("/tmp/manifest.json"))
 
-          def fetch(url, tries=5):
+          def fetch(url, tries=8, timeout=300):
               last = None
               for i in range(tries):
                   try:
-                      return urllib.request.urlopen(url, timeout=120).read()
+                      req = urllib.request.Request(url, headers={"User-Agent": "rps-sync/1.0"})
+                      return urllib.request.urlopen(req, timeout=timeout).read()
                   except Exception as e:
                       last = e
-                      time.sleep(2 * (i + 1))
-              raise SystemExit(f"fetch failed: {url} ({last})")
+                      wait = min(60.0, 10.0 * (i + 1)) + random.uniform(0, 5)
+                      print("  retry %d/%d in %.0fs (%s)" % (i + 1, tries, wait, e))
+                      time.sleep(wait)
+              raise SystemExit("fetch failed after %d tries: %s (%s)" % (tries, url, last))
 
           os.makedirs("/tmp/gp-payload", exist_ok=True)
-          for name, meta in m["gh"].items():
-              data = fetch(meta["url"])
-              if hashlib.md5(data).hexdigest() != meta["md5"]:
+          pending = []
+          for name, gmeta in m["gh"].items():
+              p = "/tmp/gp-payload/" + name
+              good = os.path.exists(p) and hashlib.md5(open(p, "rb").read()).hexdigest() == gmeta["md5"]
+              if not good:
+                  pending.append(name)
+          for name in pending:
+              data = fetch(m["gh"][name]["url"])
+              if hashlib.md5(data).hexdigest() != m["gh"][name]["md5"]:
                   raise SystemExit("MD5 mismatch: gh/" + name)
               open("/tmp/gp-payload/" + name, "wb").write(data)
-          print("gh payload verified:", ", ".join(sorted(m["gh"])))
+          print("gh payload verified:", ", ".join(sorted(m["gh"])),
+                ("(fetched: " + ", ".join(pending) + ")" if pending else "(from bundle)"))
           PY
           if git ls-remote --heads origin gh-pages | grep -q refs/heads/gh-pages; then
             git fetch origin gh-pages
@@ -208,7 +292,7 @@ jobs:
           {
             echo "## sync-from-host summary"
             echo "- host: $HOST (manifest v$VER)"
-            echo "- repo: https://github.com/$REPO"
+            echo "- repo: https://github.com/BIGREDKIDS/rps-yiingchub"
             echo "- game URL: $URL"
           } >> "$GITHUB_STEP_SUMMARY"
           if [ -n "$OK" ]; then
