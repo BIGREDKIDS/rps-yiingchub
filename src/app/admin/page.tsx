@@ -422,7 +422,7 @@ export default function AdminPage() {
 
   if (authed === null) {
     return (
-      <div className="min-h-screen flex flex-col bg-slate-950 text-slate-100">
+      <div className="dark min-h-screen flex flex-col bg-slate-950 text-slate-100">
         <main className="flex-1 flex flex-col items-center justify-center gap-3 p-6">
           <Loader2 className="h-8 w-8 animate-spin text-violet-400" aria-label="กำลังโหลด" />
           <p className="text-xs text-slate-500">กำลังตรวจสอบสิทธิ์…</p>
@@ -434,7 +434,7 @@ export default function AdminPage() {
   if (!authed) return <LoginScreen onOk={enterDashboard} />
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
+    <div className="dark min-h-screen bg-slate-950 text-slate-100">
       <Toaster theme="dark" position="top-center" richColors />
       <div aria-hidden className="pointer-events-none fixed inset-x-0 top-0 h-72 bg-[radial-gradient(ellipse_at_top,rgba(124,58,237,0.12),transparent_65%)]" />
 
@@ -452,7 +452,7 @@ export default function AdminPage() {
         <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5" aria-label="เมนูแดชบอร์ด">
           {NAV.map(g => (
             <div key={g.group}>
-              <p className="px-3 mb-1.5 text-[10px] font-semibold tracking-widest text-slate-600 uppercase">{g.group}</p>
+              <p className="px-3 mb-1.5 text-[10px] font-semibold tracking-widest text-slate-500 uppercase">{g.group}</p>
               <div className="space-y-0.5">
                 {g.items.map(it => {
                   const active = tab === it.k
@@ -501,8 +501,8 @@ export default function AdminPage() {
               <p className="text-[11px] text-slate-500 truncate">เป่ายิ้งฉุบ{ov?.gameApp ? " · v" + ov.gameApp : ""}</p>
             </div>
             <div className="hidden lg:block min-w-0 flex-1">
+              <p className="text-[10px] font-semibold tracking-widest text-slate-500 uppercase truncate">{NAV.find(g => g.items.some(it => it.k === tab))?.group ?? "แดชบอร์ด"}</p>
               <h1 className="text-sm font-bold leading-tight">{CUR[tab]?.title ?? "แดชบอร์ดแอดมิน"}</h1>
-              <p className="text-[11px] text-slate-500 truncate">{CUR[tab]?.desc ?? ""}</p>
             </div>
             <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold bg-emerald-500/10 text-emerald-300 ring-1 ring-inset ring-emerald-500/30">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" aria-hidden />
@@ -711,12 +711,12 @@ export default function AdminPage() {
                 <CardContent className="p-0">
                   <div className={SCROLL_CLS + " max-h-[480px]"}>
                     <Table>
-                      <TableHeader><TableRow className="border-slate-800/80 bg-slate-950/60 hover:bg-slate-950/60">
+                      <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-slate-950/95 [&_th]:backdrop-blur [&_th]:border-b [&_th]:border-slate-800/80"><TableRow className="border-slate-800/80 bg-slate-950/60 hover:bg-slate-950/60">
                         <TableHead>ผู้เล่น</TableHead><TableHead className="text-right">เหรียญ</TableHead><TableHead>Lv</TableHead>
                         <TableHead className="hidden sm:table-cell">ชนะ/แมตช์</TableHead><TableHead className="hidden sm:table-cell">เวอร์ชัน</TableHead>
                         <TableHead>เห็นล่าสุด</TableHead><TableHead className="text-right">จัดการ</TableHead>
                       </TableRow></TableHeader>
-                      <TableBody>
+                      <TableBody className="[&>tr:nth-child(even)]:bg-white/[0.03]">
                         {!pl && <TableRow className="border-slate-800/80"><TableCell colSpan={7} className="py-8"><Loading /></TableCell></TableRow>}
                         {pl && pl.players.length === 0 && <TableRow className="border-slate-800/80"><TableCell colSpan={7}><EmptyState icon={Wifi} title="ยังไม่มีผู้เล่น" desc="เปิดเกม v9.19.0+ สักครั้ง heartbeat จะเข้ามาเอง" /></TableCell></TableRow>}
                         {pl && pl.players.length > 0 && onlineRows.length === 0 && <TableRow className="border-slate-800/80"><TableCell colSpan={7}><EmptyState icon={Search} title="ไม่พบผู้เล่นที่ตรงกับคำค้นหา" desc="ลองพิมพ์ชื่อหรือ cid ใหม่" /></TableCell></TableRow>}
@@ -863,8 +863,8 @@ export default function AdminPage() {
                   <Card className="bg-slate-900/70 border-slate-800/80">
                     <div className={SCROLL_CLS + " max-h-80"}>
                       <Table>
-                        <TableHeader><TableRow className="border-slate-800/80 bg-slate-950/60 hover:bg-slate-950/60"><TableHead>เวลา</TableHead><TableHead>ชนิด</TableHead><TableHead>โหมด</TableHead><TableHead>ผล</TableHead><TableHead>เวอร์ชัน</TableHead><TableHead>cid</TableHead></TableRow></TableHeader>
-                        <TableBody>
+                        <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-slate-950/95 [&_th]:backdrop-blur [&_th]:border-b [&_th]:border-slate-800/80"><TableRow className="border-slate-800/80 bg-slate-950/60 hover:bg-slate-950/60"><TableHead>เวลา</TableHead><TableHead>ชนิด</TableHead><TableHead>โหมด</TableHead><TableHead>ผล</TableHead><TableHead>เวอร์ชัน</TableHead><TableHead>cid</TableHead></TableRow></TableHeader>
+                        <TableBody className="[&>tr:nth-child(even)]:bg-white/[0.03]">
                           {an.recent.map(e => (
                             <TableRow key={e.id} className="border-slate-800/80 hover:bg-slate-800/30">
                               <TableCell className="text-xs text-slate-400 whitespace-nowrap">{fmtTime(e.createdAt)}</TableCell>
@@ -925,7 +925,7 @@ export default function AdminPage() {
                     <CardContent className="p-0">
                       <div className={SCROLL_CLS + " max-h-[540px]"}>
                         <Table>
-                          <TableHeader><TableRow className="bg-slate-950/60 hover:bg-slate-950/60">
+                          <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-slate-950/95 [&_th]:backdrop-blur [&_th]:border-b [&_th]:border-slate-800/80"><TableRow className="bg-slate-950/60 hover:bg-slate-950/60">
                             <TableHead>เวลา</TableHead>
                             <TableHead>ผู้เล่น</TableHead>
                             <TableHead>แพ็กเกจ</TableHead>
@@ -933,7 +933,7 @@ export default function AdminPage() {
                             <TableHead>สถานะ</TableHead>
                             <TableHead className="text-right">จัดการ</TableHead>
                           </TableRow></TableHeader>
-                          <TableBody>
+                          <TableBody className="[&>tr:nth-child(even)]:bg-white/[0.03]">
                             {od.orders.length === 0 && (
                               <TableRow><TableCell colSpan={6}><EmptyState icon={ReceiptText} title="ยังไม่มีคำสั่งซื้อ" desc="เมื่อผู้เล่นสั่งซื้อเหรียญในเกม (ร้านค้า → เติมเหรียญด้วยพร้อมเพย์) รายการจะแสดงที่นี่" /></TableCell></TableRow>
                             )}
@@ -1094,7 +1094,7 @@ export default function AdminPage() {
                   {!ov ? <Loading /> : (
                     <Table>
                       <TableHeader><TableRow className="border-slate-800/80 bg-slate-950/60 hover:bg-slate-950/60"><TableHead>ไฟล์</TableHead><TableHead>ขนาด</TableHead><TableHead className="hidden sm:table-cell">แก้ไข</TableHead><TableHead>md5</TableHead><TableHead>ต้นทาง</TableHead></TableRow></TableHeader>
-                      <TableBody>
+                      <TableBody className="[&>tr:nth-child(even)]:bg-white/[0.03]">
                         {ov.files.map(f => (
                           <TableRow key={f.name} className="border-slate-800/80 hover:bg-slate-800/30">
                             <TableCell className="font-mono text-xs text-slate-200">{f.name}</TableCell>
@@ -1227,7 +1227,7 @@ function SectionHead({ icon: Ic, tone, title, desc, right }: { icon: IconType; t
         </span>
         <div className="min-w-0">
           <h2 className="text-base font-bold leading-tight">{title}</h2>
-          <p className="text-[11px] text-slate-500 truncate">{desc}</p>
+          <p className="text-[11px] text-slate-400 truncate">{desc}</p>
         </div>
       </div>
       {right}
@@ -1332,7 +1332,7 @@ function LoginScreen({ onOk }: { onOk: () => void }) {
     setBusy(false)
   }
   return (
-    <div className="min-h-screen flex flex-col bg-slate-950 text-slate-100 relative">
+    <div className="dark min-h-screen flex flex-col bg-slate-950 text-slate-100 relative">
       <div aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(124,58,237,0.15),transparent_60%)]" />
       <main className="flex-1 flex items-center justify-center p-6 relative">
         <Card className="w-full max-w-sm bg-slate-900/80 border-slate-800 shadow-2xl shadow-violet-950/40 backdrop-blur">
@@ -1368,7 +1368,7 @@ function LoginScreen({ onOk }: { onOk: () => void }) {
         </Card>
       </main>
       <Toaster theme="dark" position="top-center" richColors />
-      <footer className="relative py-3 text-center text-[11px] text-slate-600">แดชบอร์ดแอดมิน · เป่ายิ้งฉุบ</footer>
+      <footer className="relative py-3 text-center text-[11px] text-slate-500">แดชบอร์ดแอดมิน · เป่ายิ้งฉุบ</footer>
     </div>
   )
 }
