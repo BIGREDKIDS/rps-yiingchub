@@ -13,7 +13,8 @@ Single-file Thai rock-paper-scissors game (`game.html`) + Android WebView shell 
 | --- | --- |
 | `download/index.html` | Full game, single file (`APP:"9.30.0"`) — synced 1:1 to `public/game.html` |
 | `public/game.html` | Served at `/` via `next.config.ts` rewrite |
-| `src/app/admin/page.tsx` | Admin dashboard (players, grants, wheel % editor, coin orders + slip review, telemetry, OTA) |
+| `src/app/admin/page.tsx` | Admin dashboard (players, grants, wheel % editor, coin orders + slip review, telemetry, OTA,
+  to-do strip, pending badges, table search/filters) |
 | `src/app/api/*` | config / track / order / tour / admin auth & slip endpoints (ADMIN_SESSION cookie) |
 | `prisma/schema.prisma` | Player, TelemetryEvent, Grant, Setting, Tour, AuditLog, AdminSession, CoinOrder |
 | `scripts/deploy_publish.sh` | 7-stage release (publish URL, ntfy pointer OTA, external checks, GitHub sync) |
@@ -34,13 +35,12 @@ Single-file Thai rock-paper-scissors game (`game.html`) + Android WebView shell 
 
 ## GitHub auto-hosting
 
-Every release re-generates `public/__ghsync/manifest.json` (107 source files + gh-pages mirror,
-md5-stamped, plus a single-bundle `payload.tar.gz` to avoid proxy rate limits). This repo's
-`.github/workflows/sync-from-host.yml` pulls that manifest, verifies each file's md5, commits the
-source tree to `main`, commits the playable game mirror to `gh-pages`, enables GitHub Pages
-(legacy build from gh-pages / root) via the REST API, and verifies the live game URL. Triggers:
-push to `main`, manual dispatch, and a 15-minute schedule — a release published on the host lands
-here automatically. Sync commits carry `[skip ci]`.
+Every release re-generates `public/__ghsync/manifest.json` (104 source files + gh-pages mirror,
+md5-stamped). This repo's `.github/workflows/sync-from-host.yml` pulls that manifest, verifies
+each file's md5, commits the source tree to `main`, commits the playable game mirror to
+`gh-pages`, enables GitHub Pages (legacy build from gh-pages / root) via the REST API, and
+verifies the live game URL. Triggers: push to `main`, manual dispatch, and a 15-minute schedule —
+a release published on the host lands here automatically. Sync commits carry `[skip ci]`.
 
 Game URL: https://bigredkids.github.io/rps-yiingchub/
 

@@ -5,9 +5,10 @@ import { toast, Toaster } from "sonner"
 import {
   ShieldCheck, RefreshCw, LogOut, KeyRound, Rocket, Send, Users, Swords,
   Activity, Trash2, ExternalLink, Loader2, FileCheck2, FileWarning,
-  Globe, Package, Radio, ScrollText, Database, Trophy, Menu,
+  Globe, Package, Radio, ScrollText, Database, Trophy,
   Wifi, Coins, Store, Megaphone, Plus, CircleDollarSign, ReceiptText, Clock3, TrendingUp,
   LayoutDashboard, Eye, EyeOff, FerrisWheel, Zap, ArrowUp, ArrowDown, Copy,
+  Search, ClipboardList, CheckCircle2,
 } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
@@ -20,6 +21,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 
 /* คอนเทนเนอร์เลื่อนภายใน — native overflow (clip การันตี) + scrollbar บางโทนมืด */
 const SCROLL_CLS = "overflow-y-auto [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-700 [&::-webkit-scrollbar-track]:bg-transparent"
+/* v9.30 — ชิปเมนูมือถือเลื่อนแนวนอน (ซ่อน scrollbar) */
+const SCROLL_X = "overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
 
 /* ═══ แดชบอร์ดแอดมิน — เป่ายิ้งฉุบ (Task 25 + 26) · ดีไซน์ v2 Task 27 ═══
    โครง: sidebar กลุ่มเมนู (เดสก์ท็อป) + เมนูชิป (มือถือ) · การ์ดสถิติลำดับชั้นชัด
@@ -85,6 +88,8 @@ type OrderRow = {
   shell: string | null
   createdAt: string; decidedAt: string | null; grantedAt: string | null
 }
+/* v9.30 — ฟิลเตอร์สถานะคำสั่งซื้อ */
+type OrderFilter = "all" | "pending" | "approved" | "rejected"
 type TopupPkgT = { id: string; thb: number; coins: number; bonus?: number }
 type OrdersData = {
   stats: {
@@ -209,10 +214,14 @@ export default function AdminPage() {
   const [busy, setBusy] = useState<string | null>(null)
   const [showPwd, setShowPwd] = useState(false)
   const [showDeploy, setShowDeploy] = useState(false)
-  const [menuOpen, setMenuOpen] = useState(false)
   const [grantTarget, setGrantTarget] = useState<{ cid?: string; bulk?: "online" } | null>(null)
   const [annTxt, setAnnTxt] = useState("")
   const [sync, setSync] = useState("")
+  /* v9.30 — ค้นหา/กรองตาราง (ออนไลน์ · คำสั่งซื้อ · บันทึกกิจกรรม) */
+  const [qOnline, setQOnline] = useState("")
+  const [qOrders, setQOrders] = useState("")
+  const [odFilter, setOdFilter] = useState<"all" | "pending" | "approved" | "rejected">("all")
+  const [qAudit, setQAudit] = useState("")
   const tick = useRef<ReturnType<typeof setInterval> | null>(null)
 
   const loadOverview = useCallback(async () => {
@@ -271,11 +280,12 @@ export default function AdminPage() {
   const enterDashboard = useCallback(() => {
     setAuthed(true)
     void loadOverview()
+    void loadOrders() /* v9.30 — โหลดงานค้าง (สลิปรอตรวจ) ตั้งแต่เข้า เพื่อโชว์ badge ทุกเมนู */
     if (tick.current) clearInterval(tick.current)
     tick.current = setInterval(() => {
-      if (document.visibilityState === "visible") loadOverview()
+      if (document.visibilityState === "visible") { loadOverview(); loadOrders() }
     }, 30000)
-  }, [loadOverview])
+  }, [loadOverview, loadOrders])
 
   useEffect(() => {
     api<{ authed: boolean }>("/api/admin/session")
@@ -293,8 +303,17 @@ export default function AdminPage() {
     return () => clearInterval(iv)
   }, [tab, loadPlayers])
 
+  /* v9.30 — แท็บคำสั่งซื้อ: รีเฟรชอัตโนมัติทุก 30 วิ (ไม่พลาดสลิปใหม่) */
+  useEffect(() => {
+    if (tab !== "orders") return
+    const iv = setInterval(() => {
+      if (document.visibilityState === "visible") void loadOrders()
+    }, 30000)
+    return () => clearInterval(iv)
+  }, [tab, loadOrders])
+
   function switchTab(v: string) {
-    setTab(v); setMenuOpen(false)
+    setTab(v)
     if (v === "players" && !an) void loadAnalytics()
     if (v === "ota" && !ota) void loadOta()
     if (v === "audit" && !au) void loadAudit()
@@ -389,6 +408,18 @@ export default function AdminPage() {
     setBusy(null)
   }
 
+  /* v9.30 — แถวที่กรองด้วยช่องค้นหา/สถานะ (คำนวณก่อนเรนเดอร์) */
+  const pendN = od?.stats.pending ?? 0
+  const qn = qOnline.trim().toLowerCase()
+  const onlineRows = pl ? (qn ? pl.players.filter(r => (r.name || "").toLowerCase().includes(qn) || r.cid.toLowerCase().includes(qn)) : pl.players) : []
+  const qo = qOrders.trim().toLowerCase()
+  const orderRows = od
+    ? od.orders.filter(o => odFilter === "all" || o.status === odFilter)
+        .filter(o => !qo || (o.name || "").toLowerCase().includes(qo) || o.cid.toLowerCase().includes(qo) || String(o.id).includes(qo))
+    : []
+  const qa = qAudit.trim().toLowerCase()
+  const auditRows = au ? (qa ? au.rows.filter(r => r.action.toLowerCase().includes(qa) || (r.detail || "").toLowerCase().includes(qa) || (r.ip || "").toLowerCase().includes(qa)) : au.rows) : []
+
   if (authed === null) {
     return (
       <div className="min-h-screen flex flex-col bg-slate-950 text-slate-100">
@@ -437,6 +468,11 @@ export default function AdminPage() {
                           {ov?.onlineNow}
                         </span>
                       )}
+                      {it.k === "orders" && pendN > 0 && (
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 ring-1 ring-inset ring-amber-500/40">
+                          {pendN}
+                        </span>
+                      )}
                       {active && <span className="h-1.5 w-1.5 rounded-full bg-white/90 shrink-0" aria-hidden />}
                     </button>
                   )
@@ -472,6 +508,11 @@ export default function AdminPage() {
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" aria-hidden />
               {ov?.onlineNow ?? 0} ออนไลน์
             </span>
+            {pendN > 0 && (
+              <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold bg-amber-500/10 text-amber-300 ring-1 ring-inset ring-amber-500/30">
+                <Clock3 className="h-3 w-3" aria-hidden /> รอตรวจ {pendN}
+              </span>
+            )}
             <Button variant="ghost" size="icon" onClick={refreshAll} aria-label="รีเฟรช" className="text-slate-400 hover:text-white hover:bg-slate-800">
               {busy === "refresh" ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
             </Button>
@@ -486,33 +527,24 @@ export default function AdminPage() {
 
         <main className="mx-auto w-full max-w-6xl flex-1 px-3 sm:px-5 py-4 sm:py-6">
           <Tabs value={tab} onValueChange={switchTab}>
-            {/* ═══ เมนูมือถือ (<lg) ═══ */}
+            {/* ═══ เมนูมือถือ (<lg): ชิปเลื่อนแนวนอน — ไม่ต้องกดเปิด แตะเดียวถึง ═══ */}
             <div className="lg:hidden mb-4">
-              <Button variant="outline" size="sm" onClick={() => setMenuOpen(o => !o)} aria-expanded={menuOpen}
-                className="border-slate-700 text-slate-200 bg-slate-900/70">
-                <Menu className="h-4 w-4 mr-1.5" /> เมนูส่วน
-              </Button>
-              {menuOpen && (
-                <div className="mt-2.5 rounded-xl border border-slate-800 bg-slate-900/70 p-3 space-y-3">
-                  {NAV.map(g => (
-                    <div key={g.group}>
-                      <p className="px-1 mb-1.5 text-[10px] font-semibold tracking-widest text-slate-600 uppercase">{g.group}</p>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        {g.items.map(it => (
-                          <Button key={it.k} size="sm" variant={tab === it.k ? "default" : "outline"}
-                            onClick={() => switchTab(it.k)}
-                            className={tab === it.k
-                              ? BTN_GRAD + " border-0 justify-start"
-                              : "border-slate-700 text-slate-300 bg-slate-950/40 justify-start hover:bg-slate-800/60"}>
-                            <it.icon className="h-3.5 w-3.5 mr-1.5 shrink-0" aria-hidden />
-                            {it.label}
-                          </Button>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
+              <div className={"flex gap-1.5 pb-1 " + SCROLL_X}>
+                {NAV.flatMap(g => g.items).map(it => {
+                  const active = tab === it.k
+                  return (
+                    <button key={it.k} onClick={() => switchTab(it.k)} aria-current={active ? "page" : undefined}
+                      className={"inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs border transition-colors " +
+                        (active ? BTN_GRAD + " border-transparent font-semibold"
+                          : "border-slate-700/80 bg-slate-900/60 text-slate-300 hover:bg-slate-800")}>
+                      <it.icon className="h-3.5 w-3.5" aria-hidden />
+                      {it.label}
+                      {it.k === "online" && (ov?.onlineNow ?? 0) > 0 && <span className="rounded-full bg-emerald-500/25 px-1.5 text-[10px] font-bold text-emerald-300">{ov?.onlineNow}</span>}
+                      {it.k === "orders" && pendN > 0 && <span className="rounded-full bg-amber-500/25 px-1.5 text-[10px] font-bold text-amber-300">{pendN}</span>}
+                    </button>
+                  )
+                })}
+              </div>
             </div>
 
             {/* ═══ ภาพรวม ═══ */}
@@ -521,6 +553,7 @@ export default function AdminPage() {
                 right={<span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] text-slate-500">
                   <span className="h-1.5 w-1.5 rounded-full bg-violet-400/80" aria-hidden /> รีเฟรชอัตโนมัติทุก 30 วิ
                 </span>} />
+              <ActionStrip pend={pendN} synced={ov ? ov.allSynced : null} onGo={switchTab} />
               <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
                 <StatCard icon={Wifi} tone="emerald" label="ออนไลน์ตอนนี้"
                   value={ov ? String(ov.onlineNow) : "—"}
@@ -659,13 +692,21 @@ export default function AdminPage() {
                 <StatCard icon={Activity} tone="amber" label="เปิดเกม 24 ชม." value={pl ? String(pl.active24h) : "—"} sub="ผู้เล่นที่ยังไม่ห่าง" />
               </div>
               <Card className="bg-slate-900/70 border-slate-800/80">
-                <CardHeader className="pb-2 border-b border-slate-800/60">
+                <CardHeader className="pb-3 border-b border-slate-800/60 space-y-2.5">
                   <CardTitle className="text-sm flex items-center gap-2.5">
                     <span className={"h-7 w-7 rounded-lg grid place-items-center ring-1 ring-inset shrink-0 " + TONE.emerald}>
                       <Users className="h-3.5 w-3.5" aria-hidden />
                     </span>
                     รายชื่อผู้เล่น <span className="text-slate-500 font-normal">(ออนไลน์ขึ้นก่อน)</span>
                   </CardTitle>
+                  <div className="flex items-center gap-2">
+                    <div className="relative flex-1 sm:max-w-[240px]">
+                      <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500 pointer-events-none" aria-hidden />
+                      <Input value={qOnline} onChange={e => setQOnline(e.target.value)} placeholder="ค้นหาชื่อหรือ cid…"
+                        className="h-8 bg-slate-950 border-slate-700 text-xs pl-8" />
+                    </div>
+                    <span className="text-[11px] text-slate-500 whitespace-nowrap">{onlineRows.length}/{pl?.players.length ?? 0} คน</span>
+                  </div>
                 </CardHeader>
                 <CardContent className="p-0">
                   <div className={SCROLL_CLS + " max-h-[480px]"}>
@@ -677,8 +718,9 @@ export default function AdminPage() {
                       </TableRow></TableHeader>
                       <TableBody>
                         {!pl && <TableRow className="border-slate-800/80"><TableCell colSpan={7} className="py-8"><Loading /></TableCell></TableRow>}
-                        {pl?.players.length === 0 && <TableRow className="border-slate-800/80"><TableCell colSpan={7}><EmptyState icon={Wifi} title="ยังไม่มีผู้เล่น" desc="เปิดเกม v9.19.0+ สักครั้ง heartbeat จะเข้ามาเอง" /></TableCell></TableRow>}
-                        {pl?.players.map(r => (
+                        {pl && pl.players.length === 0 && <TableRow className="border-slate-800/80"><TableCell colSpan={7}><EmptyState icon={Wifi} title="ยังไม่มีผู้เล่น" desc="เปิดเกม v9.19.0+ สักครั้ง heartbeat จะเข้ามาเอง" /></TableCell></TableRow>}
+                        {pl && pl.players.length > 0 && onlineRows.length === 0 && <TableRow className="border-slate-800/80"><TableCell colSpan={7}><EmptyState icon={Search} title="ไม่พบผู้เล่นที่ตรงกับคำค้นหา" desc="ลองพิมพ์ชื่อหรือ cid ใหม่" /></TableCell></TableRow>}
+                        {onlineRows.map(r => (
                           <TableRow key={r.cid} className={"border-slate-800/80 " + (r.online ? "bg-emerald-950/20 hover:bg-emerald-950/30" : "hover:bg-slate-800/30")}>
                             <TableCell>
                               <div className="flex items-center gap-2.5">
@@ -862,7 +904,24 @@ export default function AdminPage() {
                   )}
 
                   <Card className="bg-slate-900/70 border-slate-800/80">
-                    <CardHeader className="pb-3"><CardTitle className="text-sm font-semibold text-slate-300">รายการคำสั่งซื้อล่าสุด</CardTitle></CardHeader>
+                    <CardHeader className="pb-3 border-b border-slate-800/60 space-y-2.5">
+                      <CardTitle className="text-sm font-semibold text-slate-300">รายการคำสั่งซื้อล่าสุด</CardTitle>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {([["all", "ทั้งหมด"], ["pending", "รอตรวจ"], ["approved", "อนุมัติแล้ว"], ["rejected", "ปฏิเสธ"]] as [OrderFilter, string][]).map(([k, lb]) => (
+                          <button key={k} onClick={() => setOdFilter(k)} aria-pressed={odFilter === k}
+                            className={"rounded-full px-3 py-1 text-xs font-medium border transition-colors " +
+                              (odFilter === k ? BTN_GRAD + " border-transparent font-semibold"
+                                : "border-slate-700/80 bg-slate-900/60 text-slate-300 hover:bg-slate-800")}>
+                            {lb}{k === "pending" && pendN > 0 ? ` (${pendN})` : ""}
+                          </button>
+                        ))}
+                        <div className="relative ml-auto w-full sm:w-56">
+                          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500 pointer-events-none" aria-hidden />
+                          <Input value={qOrders} onChange={e => setQOrders(e.target.value)} placeholder="ค้นหาชื่อ / #id / cid…"
+                            className="h-8 bg-slate-950 border-slate-700 text-xs pl-8" />
+                        </div>
+                      </div>
+                    </CardHeader>
                     <CardContent className="p-0">
                       <div className={SCROLL_CLS + " max-h-[540px]"}>
                         <Table>
@@ -878,7 +937,10 @@ export default function AdminPage() {
                             {od.orders.length === 0 && (
                               <TableRow><TableCell colSpan={6}><EmptyState icon={ReceiptText} title="ยังไม่มีคำสั่งซื้อ" desc="เมื่อผู้เล่นสั่งซื้อเหรียญในเกม (ร้านค้า → เติมเหรียญด้วยพร้อมเพย์) รายการจะแสดงที่นี่" /></TableCell></TableRow>
                             )}
-                            {od.orders.map(o => (
+                            {od.orders.length > 0 && orderRows.length === 0 && (
+                              <TableRow><TableCell colSpan={6}><EmptyState icon={Search} title="ไม่พบรายการที่ตรงกับตัวกรอง" desc="ลองเปลี่ยนคำค้นหาหรือเลือกสถานะอื่น" /></TableCell></TableRow>
+                            )}
+                            {orderRows.map(o => (
                               <TableRow key={o.id}>
                                 <TableCell className="text-xs text-slate-400 whitespace-nowrap">{fmtTime(o.createdAt)}</TableCell>
                                 <TableCell>
@@ -1059,14 +1121,22 @@ export default function AdminPage() {
             {/* ═══ บันทึก ═══ */}
             <TabsContent value="audit" className="space-y-5">
               <SectionHead icon={ScrollText} tone="violet" title="บันทึกกิจกรรม" desc="ประวัติการใช้งานของแอดมินทั้งหมด"
-                right={<Button size="sm" variant="ghost" onClick={loadAudit} className="text-slate-300 hover:bg-slate-800"><RefreshCw className="h-4 w-4 mr-1" /> รีเฟรช</Button>} />
+                right={<div className="flex items-center gap-2">
+                  <div className="relative w-full sm:w-56">
+                    <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500 pointer-events-none" aria-hidden />
+                    <Input value={qAudit} onChange={e => setQAudit(e.target.value)} placeholder="ค้นหากิจกรรม / ip…"
+                      className="h-8 bg-slate-950 border-slate-700 text-xs pl-8" />
+                  </div>
+                  <Button size="sm" variant="ghost" onClick={loadAudit} className="text-slate-300 hover:bg-slate-800"><RefreshCw className="h-4 w-4 mr-1" /> รีเฟรช</Button>
+                </div>} />
               <Card className="bg-slate-900/70 border-slate-800/80">
                 <CardContent className="pt-4">
                   {!au ? <Loading /> : (
                     <div className={SCROLL_CLS + " max-h-[480px]"}>
                       <div className="space-y-2">
                         {au.rows.length === 0 && <EmptyState icon={ScrollText} title="ยังไม่มีกิจกรรม" desc="การทำงานของแอดมินจะถูกบันทึกไว้ที่นี่" />}
-                        {au.rows.map(r => (
+                        {au.rows.length > 0 && auditRows.length === 0 && <p className="py-4 text-center text-xs text-slate-500">ไม่พบกิจกรรมที่ตรงกับคำค้นหา</p>}
+                        {auditRows.map(r => (
                           <div key={r.id} className="flex items-start gap-3 rounded-lg border border-slate-800 bg-slate-950/60 p-2.5">
                             <span className={"shrink-0 text-[10px] font-bold px-2 py-1 rounded-md ring-1 ring-inset whitespace-nowrap " + TONE[actionTone(r.action)]}>
                               {ACTION_TH[r.action] || r.action}
@@ -1107,15 +1177,41 @@ export default function AdminPage() {
 
 /* ═══ คอมโพเนนต์ย่อย ═══ */
 
+/* ═══ v9.30 — แถบ "สิ่งที่ต้องทำ" บนภาพรวม: เห็นงานค้าง กดไปแก้ได้ทันที ═══ */
+function ActionStrip({ pend, synced, onGo }: { pend: number; synced: boolean | null; onGo: (v: string) => void }) {
+  const tasks: { k: string; icon: IconType; text: string; cls: string }[] = []
+  if (pend > 0) tasks.push({ k: "orders", icon: ReceiptText, text: `มีสลิปรอตรวจ ${pend} รายการ — กดไปตรวจ`, cls: "border-amber-700/50 bg-amber-950/30 text-amber-200 hover:bg-amber-950/50" })
+  if (synced === false) tasks.push({ k: "files", icon: FileWarning, text: "มีไฟล์เซิร์ฟเวอร์ไม่ตรงต้นทาง — ตรวจที่แท็บไฟล์", cls: "border-rose-800/50 bg-rose-950/30 text-rose-200 hover:bg-rose-950/50" })
+  if (tasks.length === 0) return (
+    <div className="flex items-center gap-2 rounded-xl border border-emerald-800/40 bg-emerald-950/20 px-3.5 py-2.5 text-xs text-emerald-200">
+      <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden />
+      ทุกอย่างเรียบร้อย — ไม่มีงานค้างที่ต้องจัดการตอนนี้
+    </div>
+  )
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-slate-400">
+        <ClipboardList className="h-3.5 w-3.5" aria-hidden /> สิ่งที่ต้องทำ
+      </span>
+      {tasks.map(t => (
+        <button key={t.k} onClick={() => onGo(t.k)}
+          className={"inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors " + t.cls}>
+          <t.icon className="h-4 w-4 shrink-0" aria-hidden /> {t.text} <span aria-hidden>→</span>
+        </button>
+      ))}
+    </div>
+  )
+}
+
 function StatCard({ icon: Ic, tone, label, value, sub }: { icon: IconType; tone: Tone; label: string; value: string; sub?: string }) {
   return (
-    <Card className="bg-slate-900/70 border-slate-800/80 hover:border-slate-700/80 transition-colors">
+    <Card className="bg-slate-900/70 border-slate-800/80 transition-all hover:-translate-y-0.5 hover:border-slate-700/90 hover:shadow-lg hover:shadow-violet-950/20">
       <CardContent className="p-4">
         <span className={"h-9 w-9 rounded-lg grid place-items-center ring-1 ring-inset " + TONE[tone]}>
           <Ic className="h-4 w-4" aria-hidden />
         </span>
         <p className="mt-2.5 text-[11px] font-medium tracking-wide text-slate-500">{label}</p>
-        <p className="text-xl sm:text-2xl font-bold text-slate-50 truncate">{value}</p>
+        <p className="text-xl sm:text-2xl font-bold text-slate-50 truncate tabular-nums">{value}</p>
         {sub && <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-2">{sub}</p>}
       </CardContent>
     </Card>
