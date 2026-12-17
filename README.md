@@ -4,17 +4,18 @@ Single-file Thai rock-paper-scissors game (`game.html`) + Android WebView shell 
 (admin dashboard, Prisma DB, PromptPay coin shop, lucky-wheel, online OTA pointer updates).
 
 **Live**: https://preview-chat-4acab608-b615-48ca-a5fc-6cd01f63aa9a.space-z.ai
-**Latest release**: v9.30.0 / versionCode 33 (see `worklog` tasks 33-45 for release history)
+**Latest release**: v9.31.0 / versionCode 34 (see `worklog` tasks 33-47 for release history)
 **GitHub mirror**: https://github.com/BIGREDKIDS/rps-yiingchub · Pages: https://bigredkids.github.io/rps-yiingchub/
 
 ## Structure
 
 | Path | Purpose |
 | --- | --- |
-| `download/index.html` | Full game, single file (`APP:"9.30.0"`) — synced 1:1 to `public/game.html` |
+| `download/index.html` | Full game, single file (`APP:"9.31.0"`) — synced 1:1 to `public/game.html` |
 | `public/game.html` | Served at `/` via `next.config.ts` rewrite |
 | `src/app/admin/page.tsx` | Admin dashboard (players, grants, wheel % editor, coin orders + slip review, telemetry, OTA,
-  to-do strip, pending badges, table search/filters) |
+  to-do strip, pending badges, table search/filters, dark-theme tokens, sticky table
+  headers, zebra rows, tabular-nums, group breadcrumb topbar) |
 | `src/app/api/*` | config / track / order / tour / admin auth & slip endpoints (ADMIN_SESSION cookie) |
 | `prisma/schema.prisma` | Player, TelemetryEvent, Grant, Setting, Tour, AuditLog, AdminSession, CoinOrder |
 | `scripts/deploy_publish.sh` | 7-stage release (publish URL, ntfy pointer OTA, external checks, GitHub sync) |
