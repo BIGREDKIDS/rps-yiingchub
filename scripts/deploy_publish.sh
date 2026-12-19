@@ -30,6 +30,11 @@ for d in (pub, dl):
     print("  wrote", d + "/update-manifest.json")
 PY
 
+echo "── [2b/7] sync ไฟล์เผยแพร่เข้า .next/standalone/public (production standalone เสิร์ฟจาก snapshot นี้ — ไม่งั้น :81 ยังเสิร์ฟเกม/manifest/payload เวอร์ชันเก่า)"
+if [ -d "$P/.next/standalone/public" ]; then
+  cp -r "$PUB/." "$P/.next/standalone/public/" && echo "  synced → .next/standalone/public"
+fi
+
 echo "── [3/7] ประกาศ pointer ขึ้น ntfy (แอปทุกเครื่องจะหาเซิร์ฟเวอร์เจอเอง)"
 curl -s -m 20 -H "Title: RPS update server $VER" -d "$PUBURL/update-manifest.json" \
   "https://ntfy.sh/$PTR" | python3 -c "import sys,json;o=json.load(sys.stdin);print('  ntfy id:',o.get('id'),'| expires:',o.get('expires'))" \

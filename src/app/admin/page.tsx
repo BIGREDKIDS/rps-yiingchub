@@ -160,7 +160,7 @@ const ACTION_TH: Record<string, string> = {
   "announce.send": "ส่งประกาศ", "announce.clear": "ล้างประกาศ",
   "order.approve": "อนุมัติคำสั่งซื้อ", "order.reject": "ปฏิเสธคำสั่งซื้อ",
   "order.delete": "ลบคำสั่งซื้อ/สลิป", "player.delete": "ลบผู้เล่น",
-  "easydonate.auto_approve": "ED จับคู่อัตโนมัติ", "easydonate.bind": "ED ผูกบริจาคด้วยมือ",
+  "easydonate.auto_approve": "ED จับคู่อัตโนมัติ", "easydonate.bind": "ED ผูกรายการชำระเงินด้วยมือ",
 }
 
 /* เมนูหลัก — จัดกลุ่มตามหน้าที่ (ชื่อกลุ่มต้องไม่ซ้ำกับชื่อเมนู เพื่อไม่ให้ selector ชนกัน) */
@@ -191,7 +191,7 @@ const CUR: Record<string, { title: string; desc: string }> = {
   wheel: { title: "กงล้อนำโชค", desc: "แก้ไข เพิ่ม ลบช่องรางวัล และน้ำหนักโอกาส ส่งถึงผู้เล่นทุกเครื่อง" },
   orders: { title: "คำสั่งซื้อเหรียญ", desc: "ตรวจสลิป PromptPay และส่งเหรียญให้ผู้เล่น" },
   revenue: { title: "รายงานรายได้รายเดือน", desc: "รายได้จากการอนุมัติสลิป แยกตามเดือน ผู้ซื้อ และแพ็กเกจ" },
-  easydonate: { title: "EasyDonate", desc: "ช่องทางบริจาคอัตโนมัติ — ซิงก์รายการจาก easydonate.app จับคู่ส่งเหรียญเอง" },
+  easydonate: { title: "EasyDonate", desc: "ช่องทางชำระเงินอัตโนมัติ — ซิงก์รายการจาก easydonate.app จับคู่ส่งเหรียญเอง" },
   ota: { title: "อัปเดต OTA", desc: "เวอร์ชันที่เสิร์ฟและประวัติการเผยแพร่" },
   files: { title: "ไฟล์เซิร์ฟเวอร์", desc: "เทียบไฟล์ที่เสิร์ฟกับต้นทางในเครื่อง" },
   audit: { title: "บันทึกกิจกรรม", desc: "ประวัติการใช้งานของแอดมินทั้งหมด" },
@@ -250,6 +250,9 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
 export default function AdminPage() {
   const [authed, setAuthed] = useState<boolean | null>(null)
   const [tab, setTab] = useState("ov")
+  /* v9.34 — เรียลไทม์: ref เก็บแท็บปัจจุบัน (interval อ่านค่าล่าสุด) + เวลาอัปเดตล่าสุดโชว์ badge LIVE */
+  const tabRef = useRef(tab)
+  const [lastRt, setLastRt] = useState<Date | null>(null)
   const [ov, setOv] = useState<Overview | null>(null)
   const [an, setAn] = useState<Analytics | null>(null)
   const [ota, setOta] = useState<Ota | null>(null)
@@ -280,6 +283,7 @@ export default function AdminPage() {
   const [odFilter, setOdFilter] = useState<"all" | "pending" | "approved" | "rejected">("all")
   const [qAudit, setQAudit] = useState("")
   const tick = useRef<ReturnType<typeof setInterval> | null>(null)
+  const anaTick = useRef<ReturnType<typeof setInterval> | null>(null)
 
   const loadOverview = useCallback(async () => {
     try { setOv(await api<Overview>("/api/admin/overview")) } catch (e) { if ((e as Error).message === "AUTH") setAuthed(false) }
@@ -417,7 +421,7 @@ export default function AdminPage() {
     } finally { setBusy(null) }
   }
 
-  /* ═══ v9.33 — EasyDonate: สั่งซิงก์ทันที + ผูกบริจาคกับออเดอร์ด้วยมือ ═══ */
+  /* ═══ v9.33 — EasyDonate: สั่งซิงก์ทันที + ผูกรายการชำระเงินกับออเดอร์ด้วยมือ ═══ */
   async function syncEdNow() {
     setBusy("edsync")
     try {
@@ -435,7 +439,7 @@ export default function AdminPage() {
     setBusy("edbind" + d.id)
     try {
       await api("/api/easydonate/sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bind: { donationId: d.id, orderId } }) })
-      toast.success("ผูกบริจาคกับคำสั่งซื้อ #" + orderId + " แล้ว", { description: "อนุมัติและส่งเหรียญทันที (ผู้เล่นได้รับ ≤45 วิ)" })
+      toast.success("ผูกรายการชำระเงินกับคำสั่งซื้อ #" + orderId + " แล้ว", { description: "อนุมัติและส่งเหรียญทันที (ผู้เล่นได้รับ ≤45 วิ)" })
       void loadEd(); void loadOrders(); void loadAudit()
     } catch (e) {
       toast.error((e as Error).message === "AUTH" ? "หมดเซสชัน กรุณาเข้าสู่ระบบใหม่" : "ผูกไม่สำเร็จ: " + (e as Error).message)
@@ -448,10 +452,30 @@ export default function AdminPage() {
     void loadOrders() /* v9.30 — โหลดงานค้าง (สลิปรอตรวจ) ตั้งแต่เข้า เพื่อโชว์ badge ทุกเมนู */
     void loadAnalytics() /* v9.32 — โหลดกราฟแนวโน้ม 14 วัน สำหรับหน้าภาพรวม */
     lastPend.current = null /* v9.32 — เข้ารอบใหม่ รีเซ็ตจุดเทียบแจ้งเตือน */
+    /* ═══ v9.34 — แดชบอร์ดเรียลไทม์ ═══
+       รีเฟรชข้อมูล "แท็บที่กำลังดู" ทุก 6 วิ เมื่อจอมองเห็น — สลิปใหม่/คำสั่งซื้อ/รายการชำระเงิน
+       ขึ้นเองโดยไม่ต้องกดรีเฟรช (แท็บ EasyDonate เซิร์ฟเวอร์ auto-sync เองทุกช่องว่าง ≥60 วิ)
+       กราฟแนวโน้ม (aggregate 14 วัน) หนักกว่า → โพลช้ากว่าทุก 45 วิ เฉพาะแท็บภาพรวม/สถิติผู้เล่น */
     if (tick.current) clearInterval(tick.current)
     tick.current = setInterval(() => {
-      if (document.visibilityState === "visible") { loadOverview(); loadOrders() }
-    }, 30000)
+      if (document.visibilityState !== "visible") return
+      const t = tabRef.current
+      setLastRt(new Date())
+      if (t === "ov") loadOverview()
+      else if (t === "orders") loadOrders()
+      else if (t === "revenue") loadRevenue()
+      else if (t === "audit") loadAudit()
+      else if (t === "easydonate") loadEd()
+      else if (t === "online" || t === "players") loadPlayers()
+      else if (t === "shop") loadShop()
+      else if (t === "wheel") loadWheel()
+    }, 6000)
+    if (anaTick.current) clearInterval(anaTick.current)
+    anaTick.current = setInterval(() => {
+      if (document.visibilityState !== "visible") return
+      const t = tabRef.current
+      if (t === "ov" || t === "players") void loadAnalytics()
+    }, 45000)
     /* v9.32 — โพลแจ้งเตือนสลิปรอตรวจทุก 10 วิ (endpoint count เดียว) */
     if (pendTick.current) clearInterval(pendTick.current)
     pendTick.current = setInterval(() => {
@@ -461,32 +485,18 @@ export default function AdminPage() {
     try {
       if (typeof Notification !== "undefined" && Notification.permission === "default") void Notification.requestPermission()
     } catch { /* เบราว์เซอร์ไม่รองรับ */ }
-  }, [loadOverview, loadOrders, loadAnalytics, loadPend])
+  }, [loadOverview, loadOrders, loadAnalytics, loadPend, loadRevenue, loadAudit, loadEd, loadPlayers, loadShop, loadWheel])
 
   useEffect(() => {
     api<{ authed: boolean }>("/api/admin/session")
       .then(j => { if (j.authed) enterDashboard(); else setAuthed(false) })
       .catch(() => setAuthed(false))
-    return () => { if (tick.current) clearInterval(tick.current); if (pendTick.current) clearInterval(pendTick.current) }
+    return () => { if (tick.current) clearInterval(tick.current); if (pendTick.current) clearInterval(pendTick.current); if (anaTick.current) clearInterval(anaTick.current) }
   }, [enterDashboard])
 
-  /* แท็บออนไลน์: รีเฟรชอัตโนมัติจริงทุก 20 วิ เมื่อหน้าจอมองเห็น (แก้บั๊กเดิม — เคยแค่เขียนบอกไว้) */
-  useEffect(() => {
-    if (tab !== "online") return
-    const iv = setInterval(() => {
-      if (document.visibilityState === "visible") void loadPlayers()
-    }, 20000)
-    return () => clearInterval(iv)
-  }, [tab, loadPlayers])
-
-  /* v9.30 — แท็บคำสั่งซื้อ: รีเฟรชอัตโนมัติทุก 30 วิ (ไม่พลาดสลิปใหม่) */
-  useEffect(() => {
-    if (tab !== "orders") return
-    const iv = setInterval(() => {
-      if (document.visibilityState === "visible") void loadOrders()
-    }, 30000)
-    return () => clearInterval(iv)
-  }, [tab, loadOrders])
+  /* v9.34 — เก็บแท็บปัจจุบันใน ref (ลูปเรียลไทม์ 6 วิ ใน enterDashboard ครอบคลุมทุกแท็บแล้ว
+     จึงถอด interval เดิมของแท็บออนไลน์ 20 วิ / คำสั่งซื้อ 30 วิ ออก — ไม่โพลซ้ำซ้อน) */
+  useEffect(() => { tabRef.current = tab }, [tab])
 
   function switchTab(v: string) {
     setTab(v)
@@ -696,6 +706,11 @@ export default function AdminPage() {
             <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold bg-emerald-500/10 text-emerald-300 ring-1 ring-inset ring-emerald-500/30">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" aria-hidden />
               {ov?.onlineNow ?? 0} ออนไลน์
+            </span>
+            {/* v9.34 — badge เรียลไทม์: แสดงเวลาอัปเดตข้อมูลล่าสุดของแท็บที่เปิดอยู่ */}
+            <span className="hidden md:inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold bg-violet-500/10 text-violet-300 ring-1 ring-inset ring-violet-500/30" title="ข้อมูลแท็บที่เปิดอยู่รีเฟรชอัตโนมัติทุก 6 วินาที">
+              <span className="h-1.5 w-1.5 rounded-full bg-violet-400 animate-pulse" aria-hidden />
+              LIVE{lastRt ? " · " + lastRt.toLocaleTimeString("th-TH", { hour12: false }) : ""}
             </span>
             {pendN > 0 && (
               <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold bg-amber-500/10 text-amber-300 ring-1 ring-inset ring-amber-500/30">
@@ -1360,7 +1375,7 @@ export default function AdminPage() {
                       </CardContent>
                     </Card>
                   </div>
-                  {/* ═══ v9.33 — แยกช่องทางรายได้ + บริจาค EasyDonate ═══ */}
+                  {/* ═══ v9.33 — แยกช่องทางรายได้ + ชำระเงิน EasyDonate ═══ */}
                   <div className="grid gap-3 lg:grid-cols-2">
                     <Card className="bg-slate-900/70 border-slate-800/80">
                       <CardHeader className="pb-3">
@@ -1383,12 +1398,12 @@ export default function AdminPage() {
                           <span className={"h-7 w-7 rounded-lg grid place-items-center ring-1 ring-inset shrink-0 " + TONE.emerald}>
                             <HeartHandshake className="h-3.5 w-3.5" aria-hidden />
                           </span>
-                          บริจาค EasyDonate (ซิงก์แล้ว)
+                          ชำระเงินผ่าน EasyDonate (ซิงก์แล้ว)
                         </CardTitle>
                       </CardHeader>
                       <CardContent className="grid grid-cols-2 gap-3">
                         <div className="rounded-xl bg-slate-950/60 p-3 ring-1 ring-inset ring-slate-800">
-                          <p className="text-[10px] text-slate-500">รวมยอดบริจาค</p>
+                          <p className="text-[10px] text-slate-500">รวมยอดชำระเงิน</p>
                           <p className="text-lg font-bold text-emerald-300">฿{rv.ed.sum.toLocaleString("th-TH")}</p>
                           <p className="text-[10px] text-slate-500">{rv.ed.donations} รายการจาก easydonate.app</p>
                         </div>
@@ -1407,7 +1422,7 @@ export default function AdminPage() {
 
             {/* ═══ v9.33 — EasyDonate ═══ */}
             <TabsContent value="easydonate" className="space-y-5">
-              <SectionHead icon={HeartHandshake} tone="emerald" title="EasyDonate" desc="ช่องทางบริจาคอัตโนมัติ — ผู้เล่นจ่ายผ่านหน้าบริจาค easydonate.app (PromptPay/TrueMoney) ระบบซิงก์รายการแล้วจับคู่คำสั่งซื้อส่งเหรียญเอง"
+              <SectionHead icon={HeartHandshake} tone="emerald" title="EasyDonate" desc="ช่องทางชำระเงินอัตโนมัติ — ผู้เล่นชำระผ่านหน้าชำระเงิน easydonate.app (PromptPay/TrueMoney) ระบบซิงก์รายการแล้วจับคู่คำสั่งซื้อส่งเหรียญเอง"
                 right={<div className="flex gap-2">
                   <Button size="sm" variant="ghost" onClick={loadEd} className="text-slate-300 hover:bg-slate-800"><RefreshCw className="h-4 w-4 mr-1" /> รีเฟรช</Button>
                   <Button size="sm" className={BTN_GRAD} disabled={busy === "edsync" || !!ed && !ed.configured} onClick={() => void syncEdNow()}>
@@ -1430,7 +1445,7 @@ export default function AdminPage() {
                           {ed.connected ? "✅ เชื่อมต่อแล้ว" : "❌ เชื่อมต่อไม่ได้"}
                           {ed.account && <span className="text-sm font-medium text-slate-300">@{ed.account.username}{ed.account.displayName && ed.account.displayName !== ed.account.username ? " (" + ed.account.displayName + ")" : ""}</span>}
                         </p>
-                        <p className="text-[11px] text-slate-500 mt-1 font-mono">key {ed.key || "—"}{ed.donateUrl ? " · " : ""}{ed.donateUrl && <a href={ed.donateUrl} target="_blank" rel="noreferrer" className="text-emerald-300 underline decoration-dotted">หน้าบริจาค {ed.donateUrl.replace("https://", "")} ↗</a>}</p>
+                        <p className="text-[11px] text-slate-500 mt-1 font-mono">key {ed.key || "—"}{ed.donateUrl ? " · " : ""}{ed.donateUrl && <a href={ed.donateUrl} target="_blank" rel="noreferrer" className="text-emerald-300 underline decoration-dotted">หน้าชำระเงิน {ed.donateUrl.replace("https://", "")} ↗</a>}</p>
                         {ed.lastError && <p className="text-[11px] text-rose-300 mt-1" title={ed.lastError}>⚠️ {ed.lastError}</p>}
                       </div>
                       {ed.sync && (
@@ -1444,26 +1459,26 @@ export default function AdminPage() {
 
                   {ed.totals && (
                     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                      <StatCard icon={CircleDollarSign} tone="emerald" label="ยอดบริจาครวม" value={"฿" + ed.totals.sum.toLocaleString("th-TH")} sub={ed.totals.donations + " รายการจาก EasyDonate"} />
+                      <StatCard icon={CircleDollarSign} tone="emerald" label="ยอดชำระเงินรวม" value={"฿" + ed.totals.sum.toLocaleString("th-TH")} sub={ed.totals.donations + " รายการจาก EasyDonate"} />
                       <StatCard icon={CheckCircle2} tone="violet" label="จับคู่สำเร็จ" value={ed.totals.matched.toLocaleString("th-TH")} sub={"ส่งเหรียญแล้ว ฿" + (ed.totals.matchedSum || 0).toLocaleString("th-TH")} />
-                      <StatCard icon={Clock3} tone="amber" label="ยังไม่ผูกออเดอร์" value={ed.totals.unmatched.toLocaleString("th-TH")} sub="บริจาคที่ยังไม่ตรงกับคำสั่งซื้อ" />
+                      <StatCard icon={Clock3} tone="amber" label="ยังไม่ผูกออเดอร์" value={ed.totals.unmatched.toLocaleString("th-TH")} sub="รายการชำระเงินที่ยังไม่ตรงกับคำสั่งซื้อ" />
                       <StatCard icon={ReceiptText} tone="fuchsia" label="ออเดอร์ ED รอจับคู่" value={ed.totals.pendingOrders.toLocaleString("th-TH")} sub="คำสั่งซื้อ payVia=EasyDonate ที่ยัง pending" />
                     </div>
                   )}
 
                   <Card className="bg-slate-900/70 border-slate-800/80">
                     <CardHeader className="pb-3 border-b border-slate-800/60">
-                      <CardTitle className="text-sm font-semibold text-slate-300">รายการบริจาคล่าสุด (ซิงก์จาก EasyDonate)</CardTitle>
+                      <CardTitle className="text-sm font-semibold text-slate-300">รายการชำระเงินล่าสุด (ซิงก์จาก EasyDonate)</CardTitle>
                     </CardHeader>
                     <CardContent className="p-0">
                       <div className={SCROLL_CLS + " max-h-[480px]"}>
                         <Table>
                           <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-slate-950/95 [&_th]:backdrop-blur [&_th]:border-b [&_th]:border-slate-800/80"><TableRow className="bg-slate-950/60 hover:bg-slate-950/60">
-                            <TableHead>เวลา</TableHead><TableHead>ผู้บริจาค</TableHead><TableHead>จำนวน</TableHead><TableHead>ช่องทาง</TableHead><TableHead>การจับคู่</TableHead>
+                            <TableHead>เวลา</TableHead><TableHead>ผู้ชำระเงิน</TableHead><TableHead>จำนวน</TableHead><TableHead>ช่องทาง</TableHead><TableHead>การจับคู่</TableHead>
                           </TableRow></TableHeader>
                           <TableBody className="[&>tr:nth-child(even)]:bg-white/[0.03]">
                             {(ed.recent || []).length === 0 && (
-                              <TableRow><TableCell colSpan={5}><EmptyState icon={HeartHandshake} title="ยังไม่มีรายการบริจาค" desc="เมื่อมีผู้เล่นบริจาคผ่านหน้า EasyDonate รายการจะถูกซิงก์เข้ามาที่นี่ (กด ซิงก์ทันที เพื่อตรวจเดี๋ยวนั้น)" /></TableCell></TableRow>
+                              <TableRow><TableCell colSpan={5}><EmptyState icon={HeartHandshake} title="ยังไม่มีรายการชำระเงิน" desc="เมื่อมีผู้เล่นชำระเงินผ่านหน้า EasyDonate รายการจะถูกซิงก์เข้ามาที่นี่อัตโนมัติ (หรือกด ซิงก์ทันที เพื่อตรวจเดี๋ยวนั้น)" /></TableCell></TableRow>
                             )}
                             {(ed.recent || []).map(d => {
                               const thb = Math.round(d.amount)
@@ -1482,7 +1497,7 @@ export default function AdminPage() {
                                     {d.matchedOrderId ? (
                                       <Badge variant="outline" className="border-emerald-700/60 text-emerald-300">✅ ออเดอร์ #{d.matchedOrderId}</Badge>
                                     ) : cand ? (
-                                      <Button size="sm" className="h-7 bg-emerald-600 px-2.5 text-[11px] text-white hover:bg-emerald-500" disabled={busy === "edbind" + d.id} onClick={() => void bindEd(d, cand.id)} title="อนุมัติคำสั่งซื้อนี้ด้วยบริจาครายการนี้">
+                                      <Button size="sm" className="h-7 bg-emerald-600 px-2.5 text-[11px] text-white hover:bg-emerald-500" disabled={busy === "edbind" + d.id} onClick={() => void bindEd(d, cand.id)} title="อนุมัติคำสั่งซื้อนี้ด้วยรายการชำระเงินรายการนี้">
                                         ผูกกับ #{cand.id} (฿{cand.priceThb})
                                       </Button>
                                     ) : (
@@ -1497,7 +1512,7 @@ export default function AdminPage() {
                       </div>
                     </CardContent>
                   </Card>
-                  <p className="text-[11px] text-slate-500">การจับคู่อัตโนมัติ: จำนวนบริจาค (ปัดเป็นบาท) ต้องเท่ากับราคาแพ็กเกจของคำสั่งซื้อ payVia=EasyDonate ที่ยังรอ · อนุมัติแล้วสร้างการส่งเหรียญทันที (≤45 วิ) เข้าบันทึกกิจกรรมทุกครั้ง · ปุ่ม &quot;ผูกกับ #id&quot; = อนุมัติด้วยมือเมื่อยอดบริจาคตรงกับออเดอร์ที่รอ</p>
+                  <p className="text-[11px] text-slate-500">การจับคู่อัตโนมัติ: จำนวนเงินที่ชำระ (ปัดเป็นบาท) ต้องเท่ากับราคาของคำสั่งซื้อ payVia=EasyDonate ที่ยังรอ · อนุมัติแล้วสร้างการส่งเหรียญทันที (≤45 วิ) เข้าบันทึกกิจกรรมทุกครั้ง · ปุ่ม &quot;ผูกกับ #id&quot; = อนุมัติด้วยมือเมื่อยอดชำระเงินตรงกับออเดอร์ที่รอ</p>
                 </>
               )}
             </TabsContent>

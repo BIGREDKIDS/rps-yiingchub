@@ -140,6 +140,8 @@ export async function GET(req: NextRequest) {
 }
 
 function pkgLabel(id: string): string {
+  /* v9.34 — คำสั่งซื้อเลือกเหรียญเอง (pkg="custom") แสดงป้ายอ่านง่าย */
+  if (id === "custom") return "เลือกเหรียญเอง";
   const p = findPkg(id);
   return p ? `🪙${p.coins.toLocaleString("th-TH")}${p.bonus ? " +" + p.bonus + "%" : ""} · ฿${p.thb}` : id;
 }

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { findPkg, SLIP_MAX_CHARS, SLIP_PREFIX_RE } from "@/lib/topup";
+import { findPkg, isCustomCoinsValid, priceForCoins, SLIP_MAX_CHARS, SLIP_PREFIX_RE } from "@/lib/topup";
 import { edConfigured, edShouldAutoSync, edMarkSynced, runEasyDonateSync } from "@/lib/easydonate";
 
 export const runtime = "nodejs";
@@ -69,7 +69,7 @@ export async function POST(req: NextRequest) {
     const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
     if (throttled(ip)) return new NextResponse(null, { status: 429, headers: CORS });
 
-    let b: { cid?: unknown; pkg?: unknown; slip?: unknown; name?: unknown; payVia?: unknown } = {};
+    let b: { cid?: unknown; pkg?: unknown; coins?: unknown; slip?: unknown; name?: unknown; payVia?: unknown } = {};
     try {
       const raw = await req.text();
       b = raw ? JSON.parse(raw) : {};
@@ -80,8 +80,19 @@ export async function POST(req: NextRequest) {
     const cid = String(b.cid ?? "");
     if (!CID_RE.test(cid)) return NextResponse.json({ error: "รหัสผู้เล่นไม่ถูกต้อง" }, { status: 400, headers: CORS });
 
+    /* v9.34 — เลือกเหรียญเอง: ส่ง {coins} (≥ 50 · ราคาคิดอัตโนมัติ) หรือ {pkg} แพ็กเกจเดิม
+       เซิร์ฟเวอร์คำนวณราคาเองเสมอ — ไม่เชื่อราคาจากไคลเอนต์ */
+    let pkgId: string, coins: number, thb: number;
     const pkg = findPkg(String(b.pkg ?? ""));
-    if (!pkg) return NextResponse.json({ error: "ไม่พบแพ็กเกจนี้" }, { status: 400, headers: CORS });
+    if (pkg) {
+      pkgId = pkg.id; coins = pkg.coins; thb = pkg.thb;
+    } else {
+      const c = Math.floor(Number(b.coins ?? 0));
+      /* v9.34 — ต้องเป็นจำนวนเต็มเท่านั้น (300.7 ถือว่าไม่ถูกต้อง ไม่ปัดให้เอง กันความสับสนราคา) */
+      if (!Number.isInteger(Number(b.coins)) || !isCustomCoinsValid(c))
+        return NextResponse.json({ error: "จำนวนเหรียญต้องเป็นจำนวนเต็ม 50 – 100,000 เหรียญ" }, { status: 400, headers: CORS });
+      pkgId = "custom"; coins = c; thb = priceForCoins(c);
+    }
 
     /* v9.33 — เลือกช่องทาง: easydonate (จ่ายผ่านหน้าบริจาค ไม่ต้องสลิป) | qr (QR PromptPay + สลิป เดิม) */
     const payVia = String(b.payVia ?? "qr") === "easydonate" ? "easydonate" : "qr";
@@ -101,9 +112,9 @@ export async function POST(req: NextRequest) {
 
     const name = String(b.name ?? "").slice(0, 24) || null;
     const row = await db.coinOrder.create({
-      data: { cid, name, pkg: pkg.id, coins: pkg.coins, priceThb: pkg.thb, slip: payVia === "qr" ? String(b.slip) : null, payVia },
+      data: { cid, name, pkg: pkgId, coins, priceThb: thb, slip: payVia === "qr" ? String(b.slip) : null, payVia },
     });
-    return NextResponse.json({ ok: true, id: row.id, coins: pkg.coins, priceThb: pkg.thb, payVia }, { headers: CORS });
+    return NextResponse.json({ ok: true, id: row.id, coins, priceThb: thb, payVia }, { headers: CORS });
   } catch {
     return NextResponse.json({ error: "ผิดพลาด" }, { status: 400, headers: CORS });
   }

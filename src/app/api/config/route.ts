@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { edConfigured, edMe, edDonateUrl } from "@/lib/easydonate";
+import { CUSTOM_MAX_COINS, CUSTOM_MIN_COINS, CUSTOM_MIN_THB, CUSTOM_RATE } from "@/lib/topup";
 
 export const runtime = "nodejs";
 
@@ -116,6 +117,8 @@ export async function GET(req: NextRequest) {
         grants: grants.map(g => ({ gid: g.id, amount: g.amount, note: g.note })),
         rejs: rejs.map(r => ({ oid: r.id, coins: r.coins, priceThb: r.priceThb, note: r.adminNote, at: r.decidedAt ? r.decidedAt.toISOString() : null })),
         ed: { on: edOn, url: edUrl },
+        /* v9.34 — จำกัดการเลือกเหรียญเอง (เกมใช้ตรวจ UI · เซิร์ฟเวอร์ตรวจอีกชั้นตอนสร้างออเดอร์) */
+        topup: { min: CUSTOM_MIN_COINS, max: CUSTOM_MAX_COINS, rate: CUSTOM_RATE, minThb: CUSTOM_MIN_THB },
       },
       { headers: CORS },
     );

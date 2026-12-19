@@ -27,13 +27,13 @@ export async function GET(req: NextRequest) {
     const cached = edMeCached();
 
     /* อัตโนมัติ: เปิดแท็บครั้งแรก (หรือเกินช่องว่าง auto) → ซิงก์เงียบ ๆ ไม่ให้ UI ค้าง */
-    let sync: { ok: boolean; error?: string; fetched: number; inserted: number; matched: { orderId: number }[] } | null = null;
+    let sync: { ok: boolean; error: string | null; fetched: number; inserted: number; matched: number } | null = null;
     if (edShouldAutoSync()) {
       try {
         const s = await runEasyDonateSync("auto", 2);
         sync = { ok: s.ok, error: s.error ?? null, fetched: s.fetched, inserted: s.inserted, matched: s.matched.length };
       } catch (e) {
-        sync = { ok: false, error: e instanceof Error ? e.message : String(e), fetched: 0, inserted: 0, matched: [] };
+        sync = { ok: false, error: e instanceof Error ? e.message : String(e), fetched: 0, inserted: 0, matched: 0 };
       }
     }
 
