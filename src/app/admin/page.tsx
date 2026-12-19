@@ -8,7 +8,7 @@ import {
   Globe, Package, Radio, ScrollText, Database, Trophy,
   Wifi, Coins, Store, Megaphone, Plus, CircleDollarSign, ReceiptText, Clock3, TrendingUp,
   LayoutDashboard, Eye, EyeOff, FerrisWheel, Zap, ArrowUp, ArrowDown, Copy,
-  Search, ClipboardList, CheckCircle2,
+  Search, ClipboardList, CheckCircle2, Bell, Wallet, CalendarCheck2,
 } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
@@ -98,6 +98,17 @@ type OrdersData = {
   }
   orders: OrderRow[]
 }
+/* ═══ v9.32 — รายงานรายได้รายเดือน ═══ */
+type RevMonth = { m: string; revenue: number; coins: number; n: number; buyers: number }
+type RevenueData = {
+  months: RevMonth[]
+  daily30: { d: string; revenue: number }[]
+  totals: { revenue: number; coins: number; n: number; buyers: number }
+  tops: { cid: string; name: string | null; revenue: number; coins: number; n: number }[]
+  pkgs: { pkg: string; label: string; revenue: number; coins: number; n: number }[]
+  thisMonth: RevMonth
+  prevMonth: RevMonth | null
+}
 
 type IconType = React.ComponentType<{ className?: string }>
 type Tone = "violet" | "emerald" | "amber" | "rose" | "fuchsia" | "slate"
@@ -125,6 +136,7 @@ const ACTION_TH: Record<string, string> = {
   "wheel.update": "แก้ไขกงล้อ", "wheel.reset": "กงล้อกลับค่าเริ่มต้น",
   "announce.send": "ส่งประกาศ", "announce.clear": "ล้างประกาศ",
   "order.approve": "อนุมัติคำสั่งซื้อ", "order.reject": "ปฏิเสธคำสั่งซื้อ",
+  "order.delete": "ลบคำสั่งซื้อ/สลิป", "player.delete": "ลบผู้เล่น",
 }
 
 /* เมนูหลัก — จัดกลุ่มตามหน้าที่ (ชื่อกลุ่มต้องไม่ซ้ำกับชื่อเมนู เพื่อไม่ให้ selector ชนกัน) */
@@ -134,6 +146,7 @@ const NAV: { group: string; items: { k: string; label: string; icon: IconType }[
     { k: "online", label: "ออนไลน์", icon: Wifi },
     { k: "players", label: "สถิติผู้เล่น", icon: Users },
     { k: "orders", label: "คำสั่งซื้อ", icon: ReceiptText },
+    { k: "revenue", label: "รายงานรายได้", icon: TrendingUp },
   ] },
   { group: "ควบคุมเกม", items: [
     { k: "shop", label: "ร้านค้า", icon: Store },
@@ -152,6 +165,7 @@ const CUR: Record<string, { title: string; desc: string }> = {
   shop: { title: "ร้านค้าในเกม", desc: "จัดการสินค้าและราคา ส่งถึงผู้เล่นทุกเครื่อง" },
   wheel: { title: "กงล้อนำโชค", desc: "แก้ไข เพิ่ม ลบช่องรางวัล และน้ำหนักโอกาส ส่งถึงผู้เล่นทุกเครื่อง" },
   orders: { title: "คำสั่งซื้อเหรียญ", desc: "ตรวจสลิป PromptPay และส่งเหรียญให้ผู้เล่น" },
+  revenue: { title: "รายงานรายได้รายเดือน", desc: "รายได้จากการอนุมัติสลิป แยกตามเดือน ผู้ซื้อ และแพ็กเกจ" },
   ota: { title: "อัปเดต OTA", desc: "เวอร์ชันที่เสิร์ฟและประวัติการเผยแพร่" },
   files: { title: "ไฟล์เซิร์ฟเวอร์", desc: "เทียบไฟล์ที่เสิร์ฟกับต้นทางในเครื่อง" },
   audit: { title: "บันทึกกิจกรรม", desc: "ประวัติการใช้งานของแอดมินทั้งหมด" },
@@ -180,8 +194,18 @@ function fmtTime(iso: string | null): string {
 function dayShort(iso: string): string {
   try { return new Date(iso + "T00:00:00").toLocaleDateString("th-TH", { day: "2-digit", month: "short" }) } catch { return iso }
 }
+/* v9.32 — ป้ายเดือนไทย จาก key "2026-12" → "ธ.ค. 69" · เทียบยอดเดือนเป็นเปอร์เซ็นต์ */
+function monthLabel(m: string): string {
+  try { return new Date(m + "-01T00:00:00").toLocaleDateString("th-TH", { month: "short", year: "2-digit" }) } catch { return m }
+}
+function pctText(cur: number, prev: number): string {
+  if (prev <= 0) return cur > 0 ? "ใหม่" : "—"
+  const pct = Math.round(((cur - prev) / prev) * 100)
+  return (pct >= 0 ? "+" : "") + pct + "%"
+}
 function actionTone(a: string): Tone {
   if (a.includes("fail")) return "rose"
+  if (a.includes(".delete")) return "rose"
   if (a.startsWith("login") || a === "logout") return "emerald"
   if (a.startsWith("publish") || a.startsWith("password")) return "violet"
   if (a.startsWith("order.")) return "fuchsia"
@@ -207,6 +231,10 @@ export default function AdminPage() {
   const [sh, setSh] = useState<{ override: ShopItem[] | null } | null>(null)
   const [wh, setWh] = useState<{ override: WheelOv | null; stats?: WheelStat } | null>(null)
   const [od, setOd] = useState<OrdersData | null>(null)
+  const [rv, setRv] = useState<RevenueData | null>(null)
+  /* v9.32 — เป้าหมายลบ (ผู้เล่น / คำสั่งซื้อ) — ยืนยันผ่านกล่องยืนยันทุกครั้ง */
+  const [delPlayerTarget, setDelPlayerTarget] = useState<{ cid: string; name: string; online: boolean } | null>(null)
+  const [delOrderTarget, setDelOrderTarget] = useState<{ id: number; name: string; status: string; priceThb: number } | null>(null)
   const [slipView, setSlipView] = useState<{ id: number; url: string } | null>(null)
   const slipCache = useRef<Map<number, string>>(new Map())
   /* v9.29 — ปฏิเสธพร้อมเหตุผล: กด "ปฏิเสธ" ที่ไหนก็ได้ → เปิดกล่องเลือกเหตุผลด่วน (ผู้เล่นเห็นในเกมทันที) */
@@ -251,6 +279,54 @@ export default function AdminPage() {
   const loadOrders = useCallback(async () => {
     try { setOd(await api<OrdersData>("/api/admin/orders")) } catch (e) { if ((e as Error).message === "AUTH") setAuthed(false) }
   }, [])
+  const loadRevenue = useCallback(async () => {
+    try { setRv(await api<RevenueData>("/api/admin/revenue")) } catch (e) { if ((e as Error).message === "AUTH") setAuthed(false) }
+  }, [])
+
+  /* ═══ v9.32 — แจ้งเตือนสลิปรอตรวจแบบเรียลไทม์ ═══
+     โพล /api/admin/pending-count ทุก 10 วิ (endpoint count เดียว เบามาก) —
+     จำนวน “เพิ่มขึ้น” = เสียงสัญญาณ + toast + แจ้งเตือนเดสก์ท็อป + ดึงรายการสลิปใหม่
+     ชื่อแท็บเบราว์เซอร์โชว์ (N) ตลอด ทำให้เห็นงานค้างแม้สลับไปแท็บอื่น */
+  const lastPend = useRef<number | null>(null)
+  const pendTick = useRef<ReturnType<typeof setInterval> | null>(null)
+  const beep = useCallback(() => {
+    try {
+      const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+      if (!AC) return
+      const ac = new AC()
+      const play = (f: number, t0: number) => {
+        const o = ac.createOscillator(); const gn = ac.createGain()
+        o.connect(gn); gn.connect(ac.destination)
+        o.type = "sine"; o.frequency.value = f
+        gn.gain.setValueAtTime(0.0001, ac.currentTime + t0)
+        gn.gain.exponentialRampToValueAtTime(0.22, ac.currentTime + t0 + 0.03)
+        gn.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + t0 + 0.35)
+        o.start(ac.currentTime + t0); o.stop(ac.currentTime + t0 + 0.4)
+      }
+      play(880, 0); play(1174.7, 0.22) /* A5 → D6 เสียง “ตึง-ติ๊ง” สองจังหวะ */
+      setTimeout(() => void ac.close().catch(() => {}), 1200)
+    } catch { /* เครื่องไม่รองรับเสียง — ข้าม */ }
+  }, [])
+  const loadPend = useCallback(async (notify: boolean) => {
+    try {
+      const j = await api<{ pending: number }>("/api/admin/pending-count")
+      const prev = lastPend.current
+      lastPend.current = j.pending
+      if (notify && prev !== null && j.pending > prev) {
+        beep()
+        toast.warning("มีสลิปรอตรวจใหม่! (" + j.pending + " รายการ)", {
+          description: "ผู้เล่นโอนเงินและแนบสลิปแล้ว — เปิดแท็บคำสั่งซื้อเพื่อตรวจสลิป",
+          icon: <Bell className="h-4 w-4 text-amber-400" aria-hidden />,
+        })
+        try {
+          if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+            new Notification("เป่ายิ้งฉุบ — มีสลิปรอตรวจ", { body: "มี " + j.pending + " รายการรอตรวจสลิปพร้อมเพย์" })
+          }
+        } catch { /* ignore */ }
+        void loadOrders()
+      }
+    } catch { /* โพลล้มเหลวได้ — เงียบ ไม่รบกวน */ }
+  }, [beep, loadOrders])
 
   async function openSlip(o: OrderRow) {
     const cached = slipCache.current.get(o.id)
@@ -277,21 +353,63 @@ export default function AdminPage() {
     } finally { setBusy(null) }
   }
 
+  /* v9.32 — ลบคำสั่งซื้อ/สลิป (ผ่านกล่องยืนยันเสมอ) */
+  async function deleteOrder() {
+    const t = delOrderTarget
+    if (!t) return
+    setBusy("delod")
+    try {
+      await api("/api/admin/orders", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: t.id }) })
+      toast.success("ลบคำสั่งซื้อ #" + t.id + " แล้ว", { description: "ลบสลิปและบันทึกออกจากรายการถาวร (เข้าบันทึกกิจกรรมแล้ว)" })
+      slipCache.current.delete(t.id)
+      setDelOrderTarget(null)
+      void loadOrders(); void loadAudit()
+    } catch (e) {
+      toast.error((e as Error).message === "AUTH" ? "หมดเซสชัน กรุณาเข้าสู่ระบบใหม่" : "ลบคำสั่งซื้อไม่สำเร็จ")
+    } finally { setBusy(null) }
+  }
+
+  /* v9.32 — ลบผู้เล่น (โปรไฟล์ + telemetry + การส่งเหรียญค้าง · คงคำสั่งซื้อไว้) */
+  async function deletePlayer() {
+    const t = delPlayerTarget
+    if (!t) return
+    setBusy("delpl")
+    try {
+      const j = await api<{ deletedTelemetry: number; cancelledGrants: number }>("/api/admin/players", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cid: t.cid }) })
+      toast.success("ลบผู้เล่น " + t.name + " แล้ว", { description: "ลบ telemetry " + j.deletedTelemetry + " เหตุการณ์ · ยกเลิกการส่งเหรียญค้าง " + j.cancelledGrants + " รายการ" })
+      setDelPlayerTarget(null)
+      void loadPlayers(); void loadAudit(); void loadOverview()
+    } catch (e) {
+      toast.error((e as Error).message === "AUTH" ? "หมดเซสชัน กรุณาเข้าสู่ระบบใหม่" : "ลบผู้เล่นไม่สำเร็จ")
+    } finally { setBusy(null) }
+  }
+
   const enterDashboard = useCallback(() => {
     setAuthed(true)
     void loadOverview()
     void loadOrders() /* v9.30 — โหลดงานค้าง (สลิปรอตรวจ) ตั้งแต่เข้า เพื่อโชว์ badge ทุกเมนู */
+    void loadAnalytics() /* v9.32 — โหลดกราฟแนวโน้ม 14 วัน สำหรับหน้าภาพรวม */
+    lastPend.current = null /* v9.32 — เข้ารอบใหม่ รีเซ็ตจุดเทียบแจ้งเตือน */
     if (tick.current) clearInterval(tick.current)
     tick.current = setInterval(() => {
       if (document.visibilityState === "visible") { loadOverview(); loadOrders() }
     }, 30000)
-  }, [loadOverview, loadOrders])
+    /* v9.32 — โพลแจ้งเตือนสลิปรอตรวจทุก 10 วิ (endpoint count เดียว) */
+    if (pendTick.current) clearInterval(pendTick.current)
+    pendTick.current = setInterval(() => {
+      if (document.visibilityState === "visible") void loadPend(true)
+    }, 10000)
+    void loadPend(false) /* รอบแรกเก็บจุดเทียบเงียบ ๆ */
+    try {
+      if (typeof Notification !== "undefined" && Notification.permission === "default") void Notification.requestPermission()
+    } catch { /* เบราว์เซอร์ไม่รองรับ */ }
+  }, [loadOverview, loadOrders, loadAnalytics, loadPend])
 
   useEffect(() => {
     api<{ authed: boolean }>("/api/admin/session")
       .then(j => { if (j.authed) enterDashboard(); else setAuthed(false) })
       .catch(() => setAuthed(false))
-    return () => { if (tick.current) clearInterval(tick.current) }
+    return () => { if (tick.current) clearInterval(tick.current); if (pendTick.current) clearInterval(pendTick.current) }
   }, [enterDashboard])
 
   /* แท็บออนไลน์: รีเฟรชอัตโนมัติจริงทุก 20 วิ เมื่อหน้าจอมองเห็น (แก้บั๊กเดิม — เคยแค่เขียนบอกไว้) */
@@ -321,6 +439,7 @@ export default function AdminPage() {
     if (v === "shop" && !sh) void loadShop()
     if (v === "wheel" && !wh) void loadWheel()
     if (v === "orders" && !od) void loadOrders()
+    if (v === "revenue" && !rv) void loadRevenue() /* v9.32 */
   }
 
   async function refreshAll() {
@@ -334,6 +453,7 @@ export default function AdminPage() {
       tab === "shop" ? loadShop() : Promise.resolve(),
       tab === "wheel" ? loadWheel() : Promise.resolve(),
       tab === "orders" ? loadOrders() : Promise.resolve(),
+      tab === "revenue" ? loadRevenue() : Promise.resolve(),
     ])
     setBusy(null)
     toast.success("รีเฟรชข้อมูลแล้ว")
@@ -378,7 +498,11 @@ export default function AdminPage() {
   async function logout() {
     await fetch("/api/admin/logout", { method: "POST", credentials: "same-origin" })
     if (tick.current) clearInterval(tick.current)
-    setAuthed(false); setOv(null); setAn(null); setOta(null); setAu(null); setPl(null); setSh(null)
+    if (pendTick.current) clearInterval(pendTick.current) /* v9.32 */
+    lastPend.current = null
+    document.title = "แดชบอร์ดแอดมิน — เป่ายิ้งฉุบ" /* v9.32 — คืนชื่อแท็บ */
+    setAuthed(false); setOv(null); setAn(null); setOta(null); setAu(null); setPl(null); setSh(null); setRv(null)
+    setDelPlayerTarget(null); setDelOrderTarget(null)
     toast("ออกจากระบบแล้ว")
   }
 
@@ -419,6 +543,11 @@ export default function AdminPage() {
     : []
   const qa = qAudit.trim().toLowerCase()
   const auditRows = au ? (qa ? au.rows.filter(r => r.action.toLowerCase().includes(qa) || (r.detail || "").toLowerCase().includes(qa) || (r.ip || "").toLowerCase().includes(qa)) : au.rows) : []
+
+  /* v9.32 — ชื่อแท็บเบราว์เซอร์โชว์จำนวนสลิปรอตรวจ (เห็นงานค้างแม้สลับไปแท็บอื่น) */
+  useEffect(() => {
+    document.title = pendN > 0 ? "(" + pendN + ") แดชบอร์ดแอดมิน — เป่ายิ้งฉุบ" : "แดชบอร์ดแอดมิน — เป่ายิ้งฉุบ"
+  }, [pendN])
 
   if (authed === null) {
     return (
@@ -552,6 +681,7 @@ export default function AdminPage() {
               <SectionHead icon={LayoutDashboard} tone="violet" title="ภาพรวม" desc="สถานะระบบ · การเผยแพร่ · ประกาศถึงผู้เล่น"
                 right={<span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] text-slate-500">
                   <span className="h-1.5 w-1.5 rounded-full bg-violet-400/80" aria-hidden /> รีเฟรชอัตโนมัติทุก 30 วิ
+                  <Bell className="h-3 w-3 text-amber-400/80" aria-hidden /> แจ้งเตือนสลิปใหม่ทุก 10 วิ
                 </span>} />
               <ActionStrip pend={pendN} synced={ov ? ov.allSynced : null} onGo={switchTab} />
               <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
@@ -569,6 +699,29 @@ export default function AdminPage() {
                 <StatCard icon={Swords} tone="amber" label="แมตช์วันนี้"
                   value={ov ? String(ov.matchesToday) : "—"} sub={`เหตุการณ์รวม ${ov?.totalEvents ?? 0}`} />
               </div>
+
+              {/* v9.32 — กราฟแนวโน้มผู้เล่น 14 วันล่าสุด (จาก analytics) */}
+              <Card className="bg-slate-900/70 border-slate-800/80">
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-sm flex items-center gap-2.5">
+                    <span className={"h-7 w-7 rounded-lg grid place-items-center ring-1 ring-inset shrink-0 " + TONE.violet}>
+                      <TrendingUp className="h-3.5 w-3.5" aria-hidden />
+                    </span>
+                    แนวโน้มผู้เล่น 14 วันล่าสุด
+                    <span className="text-[11px] font-normal text-slate-500">· ผู้เล่นที่เปิดเกม vs จำนวนแมตช์ต่อวัน</span>
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  {an ? (
+                    <>
+                      <BarsChart data={an.series.map(s => ({ label: dayShort(s.d), a: s.players, b: s.matches }))} legend={["ผู้เล่นเปิดเกม", "แมตช์"]} />
+                      <p className="mt-1.5 text-[11px] text-slate-500">รวม {an.totalPlayers} ผู้เล่น · {an.totalMatches.toLocaleString("th-TH")} แมตช์{an.winRate !== null ? " · อัตราชนะ " + an.winRate + "%" : ""} — ดูละเอียดในแท็บสถิติผู้เล่น</p>
+                    </>
+                  ) : (
+                    <Loading label="กำลังโหลดกราฟแนวโน้ม" />
+                  )}
+                </CardContent>
+              </Card>
 
               <div className="grid md:grid-cols-2 gap-3">
                 <Card className="bg-slate-900/70 border-slate-800/80">
@@ -749,6 +902,10 @@ export default function AdminPage() {
                                 className="border-amber-700/60 text-amber-300 hover:bg-amber-950/50 h-7 px-2">
                                 <CircleDollarSign className="h-3.5 w-3.5" />
                               </Button>
+                              <Button size="sm" variant="outline" aria-label="ลบผู้เล่น" title="ลบผู้เล่นนี้ถาวร" onClick={() => setDelPlayerTarget({ cid: r.cid, name: r.name || "ผู้เล่นนิรนาม", online: r.online })}
+                                className="ml-1.5 h-7 w-7 border-rose-800/60 p-0 text-rose-300 hover:bg-rose-950/40">
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
                             </TableCell>
                           </TableRow>
                         ))}
@@ -757,7 +914,7 @@ export default function AdminPage() {
                   </div>
                 </CardContent>
               </Card>
-              <p className="text-[11px] text-slate-500">ผู้เล่น &quot;ออนไลน์&quot; = เปิดเกม v9.19.0+ และ ping ภายใน 90 วิ · ให้เหรียญแล้วผู้เล่นจะได้รับใน heartbeat ถัดไป (≤45 วิ) พร้อมแจ้งเตือนในเกม</p>
+              <p className="text-[11px] text-slate-500">ผู้เล่น &quot;ออนไลน์&quot; = เปิดเกม v9.19.0+ และ ping ภายใน 90 วิ · ให้เหรียญแล้วผู้เล่นจะได้รับใน heartbeat ถัดไป (≤45 วิ) พร้อมแจ้งเตือนในเกม · ปุ่มถังขยะ = ลบโปรไฟล์ผู้เล่นถาวร (มีกล่องยืนยันก่อนลบทุกครั้ง)</p>
             </TabsContent>
 
             {/* ═══ v9.19 — ร้านค้า ═══ */}
@@ -818,7 +975,7 @@ export default function AdminPage() {
                       </CardTitle>
                     </CardHeader>
                     <CardContent>
-                      <BarsChart data={an.series.map(s => ({ label: s.d, a: s.players, b: s.matches }))} legend={["ผู้เล่น", "แมตช์"]} />
+                      <BarsChart data={an.series.map(s => ({ label: dayShort(s.d), a: s.players, b: s.matches }))} legend={["ผู้เล่น", "แมตช์"]} />
                     </CardContent>
                   </Card>
 
@@ -969,9 +1126,15 @@ export default function AdminPage() {
                                   {o.status === "pending" ? (
                                     <>
                                       <Button size="sm" className="mr-1.5 h-7 bg-emerald-600 px-2.5 text-[11px] text-white hover:bg-emerald-500" disabled={busy === "od" + o.id} onClick={() => void decideOrder(o.id, "approve")}>อนุมัติ</Button>
-                                      <Button variant="outline" size="sm" className="h-7 border-rose-800/60 px-2.5 text-[11px] text-rose-300 hover:bg-rose-950/40" disabled={busy === "od" + o.id} onClick={() => setRejTarget({ id: o.id })}>ปฏิเสธ…</Button>
+                                      <Button variant="outline" size="sm" className="mr-1.5 h-7 border-rose-800/60 px-2.5 text-[11px] text-rose-300 hover:bg-rose-950/40" disabled={busy === "od" + o.id} onClick={() => setRejTarget({ id: o.id })}>ปฏิเสธ…</Button>
                                     </>
                                   ) : <span className="text-[11px] text-slate-500">{o.decidedAt ? "ตัดสิน " + fmtTime(o.decidedAt) : "—"}</span>}
+                                  {/* v9.32 — ลบคำสั่งซื้อ/สลิป (ทุกสถานะ · ผ่านกล่องยืนยัน) */}
+                                  <Button variant="outline" size="sm" aria-label="ลบคำสั่งซื้อ" title={"ลบคำสั่งซื้อ #" + o.id}
+                                    className="ml-1.5 h-7 w-7 border-slate-700 p-0 text-slate-400 hover:border-rose-800/60 hover:bg-rose-950/40 hover:text-rose-300"
+                                    disabled={busy === "od" + o.id} onClick={() => setDelOrderTarget({ id: o.id, name: o.name || "(ไม่มีชื่อ)", status: o.status, priceThb: o.priceThb })}>
+                                    <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                                  </Button>
                                 </TableCell>
                               </TableRow>
                             ))}
@@ -980,7 +1143,7 @@ export default function AdminPage() {
                       </div>
                     </CardContent>
                   </Card>
-                  <p className="text-[11px] text-slate-500">อนุมัติ = สร้างการส่งเหรียญทันที ผู้เล่นได้รับภายใน heartbeat ถัดไป (≤45 วิ) พร้อมแจ้งเตือนในเกม · ปฏิเสธ = ผู้เล่นเห็นสถานะและเหตุผลในหน้าเติมเหรียญของเกม</p>
+                  <p className="text-[11px] text-slate-500">อนุมัติ = สร้างการส่งเหรียญทันที ผู้เล่นได้รับภายใน heartbeat ถัดไป (≤45 วิ) พร้อมแจ้งเตือนในเกม · ปฏิเสธ = ผู้เล่นเห็นสถานะและเหตุผลในหน้าเติมเหรียญของเกม · ปุ่มถังขยะ = ลบคำสั่งซื้อ/สลิปออกจากรายการ (มีกล่องยืนยัน)</p>
                 </>
               )}
 
@@ -1003,6 +1166,138 @@ export default function AdminPage() {
                   })()}
                 </DialogContent>
               </Dialog>
+            </TabsContent>
+
+            {/* ═══ v9.32 — รายงานรายได้รายเดือน ═══ */}
+            <TabsContent value="revenue" className="space-y-5">
+              <SectionHead icon={TrendingUp} tone="fuchsia" title="รายงานรายได้รายเดือน" desc="สรุปรายได้จากคำสั่งซื้อที่อนุมัติ แยกตามเดือน ผู้ซื้อ และแพ็กเกจ"
+                right={<Button size="sm" variant="ghost" onClick={loadRevenue} className="text-slate-300 hover:bg-slate-800"><RefreshCw className="h-4 w-4 mr-1" /> รีเฟรช</Button>} />
+              {!rv ? (
+                <Card className="bg-slate-900/70 border-slate-800/80"><CardContent className="py-10"><Loading label="กำลังโหลดรายงานรายได้" /></CardContent></Card>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                    <StatCard icon={CircleDollarSign} tone="emerald" label="รายได้รวม"
+                      value={"฿" + rv.totals.revenue.toLocaleString("th-TH")} sub={"อนุมัติ " + rv.totals.n + " รายการ · ผู้ซื้อ " + rv.totals.buyers + " เครื่อง"} />
+                    <StatCard icon={Wallet} tone="violet" label={"เดือนนี้ (" + monthLabel(rv.thisMonth.m) + ")"}
+                      value={"฿" + rv.thisMonth.revenue.toLocaleString("th-TH")} sub={rv.thisMonth.n + " รายการ · 🪙 " + rv.thisMonth.coins.toLocaleString("th-TH")} />
+                    <StatCard icon={rv.prevMonth && rv.thisMonth.revenue < rv.prevMonth.revenue ? ArrowDown : ArrowUp} tone={rv.prevMonth && rv.thisMonth.revenue < rv.prevMonth.revenue ? "rose" : "amber"} label="เทียบเดือนก่อน"
+                      value={rv.prevMonth ? pctText(rv.thisMonth.revenue, rv.prevMonth.revenue) : "—"}
+                      sub={rv.prevMonth ? "เดือน " + monthLabel(rv.prevMonth.m) + " ทำได้ ฿" + rv.prevMonth.revenue.toLocaleString("th-TH") : "ยังไม่มีข้อมูลเดือนก่อน"} />
+                    <StatCard icon={Coins} tone="fuchsia" label="เหรียญขายรวม"
+                      value={rv.totals.coins.toLocaleString("th-TH")} sub="จากคำสั่งซื้อที่อนุมัติทั้งหมด" />
+                  </div>
+
+                  <div className="grid gap-3 lg:grid-cols-2">
+                    <Card className="bg-slate-900/70 border-slate-800/80">
+                      <CardHeader className="pb-3">
+                        <CardTitle className="text-sm flex items-center gap-2.5">
+                          <span className={"h-7 w-7 rounded-lg grid place-items-center ring-1 ring-inset shrink-0 " + TONE.fuchsia}>
+                            <TrendingUp className="h-3.5 w-3.5" aria-hidden />
+                          </span>
+                          รายได้ต่อเดือน
+                        </CardTitle>
+                      </CardHeader>
+                      <CardContent>
+                        {rv.months.length ? (
+                          <>
+                            <SingleBars data={rv.months.map(x => ({ label: monthLabel(x.m), v: x.revenue }))} every={1} />
+                            <p className="mt-1.5 text-[11px] text-slate-500">฿ ต่อเดือน — จากคำสั่งซื้อที่อนุมัติ แยกตามเดือนที่ตัดสินใจ</p>
+                          </>
+                        ) : <EmptyState icon={TrendingUp} title="ยังไม่มีรายได้" desc="จะเริ่มนับเมื่อมีการกดอนุมัติสลิปในแท็บคำสั่งซื้อ" />}
+                      </CardContent>
+                    </Card>
+                    <Card className="bg-slate-900/70 border-slate-800/80">
+                      <CardHeader className="pb-3">
+                        <CardTitle className="text-sm flex items-center gap-2.5">
+                          <span className={"h-7 w-7 rounded-lg grid place-items-center ring-1 ring-inset shrink-0 " + TONE.emerald}>
+                            <CalendarCheck2 className="h-3.5 w-3.5" aria-hidden />
+                          </span>
+                          รายได้ 30 วันล่าสุด
+                        </CardTitle>
+                      </CardHeader>
+                      <CardContent>
+                        <SingleBars data={rv.daily30.map(x => ({ label: dayShort(x.d), v: x.revenue }))} every={5} color="#34d399" />
+                        <p className="mt-1.5 text-[11px] text-slate-500">฿ ต่อวัน — ช่องโป่งกว้าง = วันนั้นไม่มีรายได้ (แช่เมาส์เพื่อดูยอด)</p>
+                      </CardContent>
+                    </Card>
+                  </div>
+
+                  <Card className="bg-slate-900/70 border-slate-800/80">
+                    <CardHeader className="pb-3 border-b border-slate-800/60">
+                      <CardTitle className="text-sm font-semibold text-slate-300">สรุปยอดรายเดือน</CardTitle>
+                    </CardHeader>
+                    <CardContent className="p-0">
+                      <div className={SCROLL_CLS + " max-h-[420px]"}>
+                        <Table>
+                          <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-slate-950/95 [&_th]:backdrop-blur [&_th]:border-b [&_th]:border-slate-800/80"><TableRow className="border-slate-800/80 bg-slate-950/60 hover:bg-slate-950/60">
+                            <TableHead>เดือน</TableHead><TableHead className="text-right">รายการ</TableHead><TableHead className="text-right">รายได้</TableHead><TableHead className="text-right">เหรียญ</TableHead><TableHead className="text-right">ผู้ซื้อ</TableHead>
+                          </TableRow></TableHeader>
+                          <TableBody className="[&>tr:nth-child(even)]:bg-white/[0.03]">
+                            {rv.months.length === 0 && <TableRow className="border-slate-800/80"><TableCell colSpan={5}><EmptyState icon={Wallet} title="ยังไม่มีข้อมูล" desc="ยังไม่มีคำสั่งซื้อที่อนุมัติ — ตรวจสลิปในแท็บคำสั่งซื้อก่อน" /></TableCell></TableRow>}
+                            {rv.months.map(x => (
+                              <TableRow key={x.m} className={"border-slate-800/80 " + (x.m === rv.thisMonth.m ? "bg-fuchsia-950/20 hover:bg-fuchsia-950/30" : "hover:bg-slate-800/30")}>
+                                <TableCell className="text-xs font-semibold text-slate-100">{monthLabel(x.m)}
+                                  {x.m === rv.thisMonth.m && <span className="ml-1.5 rounded bg-fuchsia-900/60 px-1 py-px text-[9px] text-fuchsia-200">เดือนนี้</span>}
+                                </TableCell>
+                                <TableCell className="text-right text-xs text-slate-300 tabular-nums">{x.n}</TableCell>
+                                <TableCell className="text-right text-xs font-bold text-emerald-300 tabular-nums">฿{x.revenue.toLocaleString("th-TH")}</TableCell>
+                                <TableCell className="text-right text-xs text-amber-200 tabular-nums">🪙 {x.coins.toLocaleString("th-TH")}</TableCell>
+                                <TableCell className="text-right text-xs text-slate-300 tabular-nums">{x.buyers}</TableCell>
+                              </TableRow>
+                            ))}
+                            {rv.months.length > 0 && (
+                              <TableRow className="border-slate-800/80 bg-slate-950/80">
+                                <TableCell className="text-xs font-bold text-slate-200">รวมทั้งหมด</TableCell>
+                                <TableCell className="text-right text-xs font-bold text-slate-200 tabular-nums">{rv.totals.n}</TableCell>
+                                <TableCell className="text-right text-xs font-bold text-emerald-300 tabular-nums">฿{rv.totals.revenue.toLocaleString("th-TH")}</TableCell>
+                                <TableCell className="text-right text-xs font-bold text-amber-200 tabular-nums">🪙 {rv.totals.coins.toLocaleString("th-TH")}</TableCell>
+                                <TableCell className="text-right text-xs font-bold text-slate-200 tabular-nums">{rv.totals.buyers}</TableCell>
+                              </TableRow>
+                            )}
+                          </TableBody>
+                        </Table>
+                      </div>
+                    </CardContent>
+                  </Card>
+
+                  <div className="grid gap-3 lg:grid-cols-2">
+                    <Card className="bg-slate-900/70 border-slate-800/80">
+                      <CardHeader className="pb-3">
+                        <CardTitle className="text-sm flex items-center gap-2.5">
+                          <span className={"h-7 w-7 rounded-lg grid place-items-center ring-1 ring-inset shrink-0 " + TONE.emerald}>
+                            <CircleDollarSign className="h-3.5 w-3.5" aria-hidden />
+                          </span>
+                          ผู้ซื้อสูงสุด {rv.tops.length} ราย
+                        </CardTitle>
+                      </CardHeader>
+                      <CardContent className="space-y-3">
+                        {rv.tops.length === 0 && <EmptyState icon={CircleDollarSign} title="ยังไม่มีผู้ซื้อ" desc="ยังไม่มีคำสั่งซื้อที่อนุมัติ" />}
+                        {rv.tops.map((t, i) => (
+                          <HBar key={t.cid} label={(i + 1) + ". " + (t.name || "(ไม่มีชื่อ)") + " · " + t.n + " ครั้ง"} value={t.revenue} max={rv.tops[0].revenue} color="bg-emerald-500" />
+                        ))}
+                      </CardContent>
+                    </Card>
+                    <Card className="bg-slate-900/70 border-slate-800/80">
+                      <CardHeader className="pb-3">
+                        <CardTitle className="text-sm flex items-center gap-2.5">
+                          <span className={"h-7 w-7 rounded-lg grid place-items-center ring-1 ring-inset shrink-0 " + TONE.fuchsia}>
+                            <Package className="h-3.5 w-3.5" aria-hidden />
+                          </span>
+                          แยกตามแพ็กเกจ
+                        </CardTitle>
+                      </CardHeader>
+                      <CardContent className="space-y-3">
+                        {rv.pkgs.length === 0 && <EmptyState icon={Package} title="ยังไม่มีข้อมูล" desc="ยังไม่มีคำสั่งซื้อที่อนุมัติ" />}
+                        {rv.pkgs.map((p, i) => (
+                          <HBar key={p.pkg} label={p.label + " · " + p.n + " รายการ"} value={p.revenue} max={rv.pkgs[0].revenue} color="bg-fuchsia-500" />
+                        ))}
+                      </CardContent>
+                    </Card>
+                  </div>
+                  <p className="text-[11px] text-slate-500">รายงานนับเฉพาะคำสั่งซื้อสถานะ &quot;อนุมัติแล้ว&quot; · จัดกลุ่มตามเวลาที่แอดมินตัดสินใจ (decidedAt) · การลบคำสั่งซื้อในแท็บคำสั่งซื้อจะทำให้ยอดในรายงานนี้ลดลงด้วย</p>
+                </>
+              )}
             </TabsContent>
 
             {/* ═══ OTA ═══ */}
@@ -1171,6 +1466,17 @@ export default function AdminPage() {
       <DeployDialog open={showDeploy} onOpenChange={setShowDeploy} busy={busy === "deploy"} version={ov?.manifest?.version ?? ""} onConfirm={doDeploy} />
       <GrantDialog open={!!grantTarget} onOpenChange={o => { if (!o) setGrantTarget(null) }} target={grantTarget} onDone={loadPlayers} />
       <RejectDialog open={!!rejTarget} onOpenChange={o => { if (!o) setRejTarget(null) }} busy={busy !== null} onConfirm={note => { const id = rejTarget?.id; if (id) void decideOrder(id, "reject", note); setRejTarget(null) }} />
+      {/* v9.32 — กล่องยืนยันลบคำสั่งซื้อ/สลิป และลบผู้เล่น */}
+      <ConfirmDialog open={!!delOrderTarget} onOpenChange={o => { if (!o) setDelOrderTarget(null) }}
+        title={"ลบคำสั่งซื้อ #" + (delOrderTarget?.id ?? "") + "?"}
+        desc={delOrderTarget?.status === "approved"
+          ? "คำสั่งซื้อของ " + (delOrderTarget?.name ?? "") + " (฿" + (delOrderTarget?.priceThb ?? 0) + ") อนุมัติและส่งเหรียญไปแล้ว — เหรียญไม่ถูกเรียกคืน แต่ลบบันทึก/สลิปแล้วรายได้ในรายงานรายเดือนจะลดลง"
+          : "ลบสลิปและบันทึกคำสั่งซื้อของ " + (delOrderTarget?.name ?? "") + " (฿" + (delOrderTarget?.priceThb ?? 0) + ") ออกจากระบบถาวร — ผู้เล่นจะไม่เห็นรายการนี้และสั่งซื้อใหม่ได้"}
+        confirmText="ลบคำสั่งซื้อ" busy={busy === "delod"} onConfirm={() => void deleteOrder()} />
+      <ConfirmDialog open={!!delPlayerTarget} onOpenChange={o => { if (!o) setDelPlayerTarget(null) }}
+        title={"ลบผู้เล่น \"" + (delPlayerTarget?.name ?? "") + "\"?"}
+        desc={"ลบโปรไฟล์ เหรียญ เลเวล และข้อมูลกิจกรรมทั้งหมดของเครื่อง " + (delPlayerTarget?.cid ?? "") + (delPlayerTarget?.online ? " (กำลังออนไลน์!)" : "") + " · คำสั่งซื้อเก่าเก็บไว้เป็นหลักฐานการเงิน · เครื่องเดียวกันเปิดเกมใหม่จะได้โปรไฟล์เปล่าใหม่"}
+        confirmText="ลบผู้เล่น" busy={busy === "delpl"} onConfirm={() => void deletePlayer()} />
     </div>
   )
 }
@@ -1255,6 +1561,59 @@ function EmptyState({ icon: Ic, title, desc }: { icon: IconType; title: string; 
   )
 }
 
+/* ═══ v9.32 — กล่องยืนยันทั่วไป (ลบผู้เล่น / ลบคำสั่งซื้อ) — กันกดพลาดทุกขั้น ═══ */
+function ConfirmDialog({ open, onOpenChange, title, desc, confirmText, busy, onConfirm }: {
+  open: boolean; onOpenChange: (o: boolean) => void; title: string; desc: string; confirmText: string; busy: boolean; onConfirm: () => void
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-md border-slate-800 bg-slate-900">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2 text-slate-100"><Trash2 className="h-4 w-4 shrink-0 text-rose-400" aria-hidden />{title}</DialogTitle>
+          <DialogDescription className="text-slate-400">{desc}</DialogDescription>
+        </DialogHeader>
+        <div className="flex gap-2">
+          <Button className="flex-1 bg-rose-600 text-white hover:bg-rose-500" disabled={busy} onClick={onConfirm}>
+            {busy ? <Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> : <Trash2 className="h-4 w-4 mr-1.5" />}{confirmText}
+          </Button>
+          <Button variant="outline" className="border-slate-700 text-slate-300 hover:bg-slate-800" disabled={busy} onClick={() => onOpenChange(false)}>ยกเลิก</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/* ═══ v9.32 — กราฟแท่งชุดเดียว SVG (รายได้ต่อเดือน / ต่อวัน) — ไม่พึ่ง lib ภายนอก ═══ */
+function SingleBars({ data, every = 1, color = "#d946ef" }: { data: { label: string; v: number }[]; every?: number; color?: string }) {
+  const W = 720, H = 180, PAD_L = 40, PAD_B = 26, PAD_T = 8
+  const max = Math.max(1, ...data.map(d => d.v))
+  const bw = (W - PAD_L - 8) / Math.max(1, data.length)
+  const y = (v: number) => PAD_T + (H - PAD_T - PAD_B) * (1 - v / max)
+  const ticks = [0, max / 2, max]
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-40" role="img" aria-label="กราฟรายได้">
+      {ticks.map((t, i) => (
+        <g key={i}>
+          <line x1={PAD_L} x2={W - 4} y1={y(t)} y2={y(t)} stroke="#334155" strokeWidth="1" strokeDasharray={i === 0 ? "" : "3 4"} />
+          <text x={PAD_L - 6} y={y(t) + 3} fontSize="9" fill="#64748b" textAnchor="end">{t >= 1000 ? (Math.round(t / 100) / 10).toFixed(1) + "k" : Math.round(t)}</text>
+        </g>
+      ))}
+      {data.map((d, i) => {
+        const cx = PAD_L + i * bw + bw / 2
+        const cw = Math.max(4, bw * 0.52)
+        return (
+          <g key={d.label + "-" + i}>
+            <rect x={cx - cw / 2} y={y(d.v)} width={cw} height={Math.max(1, H - PAD_B - y(d.v))} rx="2" fill={color} opacity={d.v === 0 ? 0.22 : 1}>
+              <title>{`${d.label} · ฿${d.v.toLocaleString("th-TH")}`}</title>
+            </rect>
+            {i % every === 0 && <text x={cx} y={H - 8} fontSize="9" fill="#64748b" textAnchor="middle">{d.label}</text>}
+          </g>
+        )
+      })}
+    </svg>
+  )
+}
+
 function HBar({ label, value, max, color }: { label: string; value: number; max: number; color: string }) {
   const pct = Math.round((value / Math.max(1, max)) * 100)
   return (
@@ -1300,8 +1659,8 @@ function BarsChart({ data, legend }: { data: { label: string; a: number; b: numb
               <rect x={x0 + bw * 0.16 + cw + 2} y={y(d.b)} width={cw} height={Math.max(1, H - PAD_B - y(d.b))} rx="2" fill="#10b981">
                 <title>{`${d.label} · ${legend[1]}: ${d.b}`}</title>
               </rect>
-              {(i % Math.ceil(data.length / 7) === 0 || i === data.length - 1) && (
-                <text x={x0 + bw / 2} y={H - 8} fontSize="9" fill="#64748b" textAnchor="middle">{dayShort(d.label)}</text>
+              {(i % Math.ceil(data.length / 7) === 0) && (
+                <text x={x0 + bw / 2} y={H - 8} fontSize="9" fill="#64748b" textAnchor="middle">{d.label}</text>
               )}
             </g>
           )

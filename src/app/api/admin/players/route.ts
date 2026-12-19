@@ -1,5 +1,5 @@
-import { NextResponse } from "next/server";
-import { guard } from "@/lib/admin";
+import { NextRequest, NextResponse } from "next/server";
+import { guard, clientIp, audit } from "@/lib/admin";
 import { db } from "@/lib/db";
 
 export const runtime = "nodejs";
@@ -56,4 +56,33 @@ export async function GET(req: Request) {
     active24h,
     players: rows,
   });
+}
+
+/* ═══ v9.32 — ลบผู้เล่น (ของแดชบอร์ดแอดมิน) ═══
+   DELETE /api/admin/players { cid }
+   ลบ: โปรไฟล์ Player + telemetry ทั้งหมดของเครื่อง + การส่งเหรียญค้าง (Grant ที่ยังไม่ deliver)
+   คงไว้: คำสั่งซื้อ/สลิป (หลักฐานการเงิน — ลบได้เฉพาะแท็บคำสั่งซื้อ)
+   ทุกครั้งเข้า AuditLog (action=player.delete) */
+export async function DELETE(req: NextRequest) {
+  const g = await guard(req); if (g) return g;
+  try {
+    const b = (await req.json()) as { cid?: unknown };
+    const cid = String(b.cid ?? "").trim();
+    if (!/^[a-z0-9][a-z0-9-]{3,31}$/.test(cid)) return NextResponse.json({ error: "cid ไม่ถูกต้อง" }, { status: 400 });
+    const row = await db.player.findUnique({ where: { cid } });
+    if (!row) return NextResponse.json({ error: "ไม่พบผู้เล่น" }, { status: 404 });
+    const [, tel, grants] = await db.$transaction([
+      db.player.delete({ where: { cid } }),
+      db.telemetryEvent.deleteMany({ where: { cid } }),
+      db.grant.deleteMany({ where: { cid, deliveredAt: null } }),
+    ]);
+    await audit(
+      "player.delete",
+      `ลบผู้เล่น ${row.name || "(ไม่มีชื่อ)"} (${cid}) · Lv${row.level ?? "-"} · 🪙${row.coins ?? "-"} · ลบ telemetry ${tel.count} เหตุการณ์ + ยกเลิกการส่งเหรียญค้าง ${grants.count}`,
+      clientIp(req)
+    );
+    return NextResponse.json({ ok: true, deletedTelemetry: tel.count, cancelledGrants: grants.count });
+  } catch {
+    return NextResponse.json({ error: "ผิดพลาด" }, { status: 400 });
+  }
 }

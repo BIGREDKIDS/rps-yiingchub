@@ -123,3 +123,27 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "ผิดพลาด" }, { status: 400 });
   }
 }
+
+/* ═══ v9.32 — ลบคำสั่งซื้อ/สลิป (ของแดชบอร์ดแอดมิน) ═══
+   DELETE /api/admin/orders { id }
+   ลบบันทึก CoinOrder + สลิปถาวร (ทุกสถานะ) · ทดสอบจริง/สลิปทดลองให้เก็บรายการสะอาด
+   approved ที่ลบ = เหรียญที่ส่งไปแล้วไม่ถูกเรียกคืน แต่รายได้ในรายงานจะลดลงตาม · ทุกครั้งเข้า AuditLog */
+export async function DELETE(req: NextRequest) {
+  const g = await guard(req); if (g) return g;
+  try {
+    const b = (await req.json()) as { id?: unknown };
+    const id = Math.floor(Number(b.id));
+    if (!Number.isFinite(id)) return NextResponse.json({ error: "id ไม่ถูกต้อง" }, { status: 400 });
+    const row = await db.coinOrder.findUnique({ where: { id } });
+    if (!row) return NextResponse.json({ error: "ไม่พบคำสั่งซื้อ" }, { status: 404 });
+    await db.coinOrder.delete({ where: { id } });
+    await audit(
+      "order.delete",
+      `ลบคำสั่งซื้อ #${id} · ${row.name || row.cid} · ${row.coins} เหรียญ (${row.priceThb} บาท) · สถานะ ${row.status}`,
+      clientIp(req)
+    );
+    return NextResponse.json({ ok: true });
+  } catch {
+    return NextResponse.json({ error: "ผิดพลาด" }, { status: 400 });
+  }
+}
