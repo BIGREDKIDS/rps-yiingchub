@@ -8,7 +8,7 @@ import {
   Globe, Package, Radio, ScrollText, Database, Trophy,
   Wifi, Coins, Store, Megaphone, Plus, CircleDollarSign, ReceiptText, Clock3, TrendingUp,
   LayoutDashboard, Eye, EyeOff, FerrisWheel, Zap, ArrowUp, ArrowDown, Copy,
-  Search, ClipboardList, CheckCircle2, Bell, Wallet, CalendarCheck2,
+  Search, ClipboardList, CheckCircle2, Bell, Wallet, CalendarCheck2, HeartHandshake,
 } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
@@ -85,6 +85,7 @@ type WheelStat = { n24: number; coins24: number; xp24: number; free24: number; n
 type OrderRow = {
   id: number; cid: string; name: string | null; pkg: string; coins: number; priceThb: number
   status: "pending" | "approved" | "rejected"; adminNote: string | null
+  payVia: string
   shell: string | null
   createdAt: string; decidedAt: string | null; grantedAt: string | null
 }
@@ -108,6 +109,28 @@ type RevenueData = {
   pkgs: { pkg: string; label: string; revenue: number; coins: number; n: number }[]
   thisMonth: RevMonth
   prevMonth: RevMonth | null
+  /* v9.33 — แยกช่องทาง QR PromptPay vs EasyDonate */
+  channels: { qr: { n: number; revenue: number; coins: number }; easydonate: { n: number; revenue: number; coins: number }; months: { m: string; qr: number; ed: number }[] }
+  ed: { donations: number; sum: number; matched: number; unmatched: number }
+}
+
+/* ═══ v9.33 — ช่องทาง EasyDonate ═══ */
+type EdDonationRow = {
+  id: number; extId: string; name: string | null; amount: number; currency: string
+  channel: string | null; message: string | null
+  donatedAt: string | null; syncedAt: string; matchedOrderId: number | null
+}
+type EdStatus = {
+  configured: boolean
+  hint?: string
+  connected?: boolean
+  key?: string | null
+  account?: { id: string; username: string; displayName: string | null } | null
+  donateUrl?: string | null
+  lastError?: string | null
+  sync?: { ok: boolean; error: string | null; fetched: number; inserted: number; matched: number } | null
+  totals?: { donations: number; sum: number; matched: number; matchedSum: number; unmatched: number; pendingOrders: number }
+  recent?: EdDonationRow[]
 }
 
 type IconType = React.ComponentType<{ className?: string }>
@@ -137,6 +160,7 @@ const ACTION_TH: Record<string, string> = {
   "announce.send": "ส่งประกาศ", "announce.clear": "ล้างประกาศ",
   "order.approve": "อนุมัติคำสั่งซื้อ", "order.reject": "ปฏิเสธคำสั่งซื้อ",
   "order.delete": "ลบคำสั่งซื้อ/สลิป", "player.delete": "ลบผู้เล่น",
+  "easydonate.auto_approve": "ED จับคู่อัตโนมัติ", "easydonate.bind": "ED ผูกบริจาคด้วยมือ",
 }
 
 /* เมนูหลัก — จัดกลุ่มตามหน้าที่ (ชื่อกลุ่มต้องไม่ซ้ำกับชื่อเมนู เพื่อไม่ให้ selector ชนกัน) */
@@ -147,6 +171,7 @@ const NAV: { group: string; items: { k: string; label: string; icon: IconType }[
     { k: "players", label: "สถิติผู้เล่น", icon: Users },
     { k: "orders", label: "คำสั่งซื้อ", icon: ReceiptText },
     { k: "revenue", label: "รายงานรายได้", icon: TrendingUp },
+    { k: "easydonate", label: "EasyDonate", icon: HeartHandshake },
   ] },
   { group: "ควบคุมเกม", items: [
     { k: "shop", label: "ร้านค้า", icon: Store },
@@ -166,6 +191,7 @@ const CUR: Record<string, { title: string; desc: string }> = {
   wheel: { title: "กงล้อนำโชค", desc: "แก้ไข เพิ่ม ลบช่องรางวัล และน้ำหนักโอกาส ส่งถึงผู้เล่นทุกเครื่อง" },
   orders: { title: "คำสั่งซื้อเหรียญ", desc: "ตรวจสลิป PromptPay และส่งเหรียญให้ผู้เล่น" },
   revenue: { title: "รายงานรายได้รายเดือน", desc: "รายได้จากการอนุมัติสลิป แยกตามเดือน ผู้ซื้อ และแพ็กเกจ" },
+  easydonate: { title: "EasyDonate", desc: "ช่องทางบริจาคอัตโนมัติ — ซิงก์รายการจาก easydonate.app จับคู่ส่งเหรียญเอง" },
   ota: { title: "อัปเดต OTA", desc: "เวอร์ชันที่เสิร์ฟและประวัติการเผยแพร่" },
   files: { title: "ไฟล์เซิร์ฟเวอร์", desc: "เทียบไฟล์ที่เสิร์ฟกับต้นทางในเครื่อง" },
   audit: { title: "บันทึกกิจกรรม", desc: "ประวัติการใช้งานของแอดมินทั้งหมด" },
@@ -209,6 +235,7 @@ function actionTone(a: string): Tone {
   if (a.startsWith("login") || a === "logout") return "emerald"
   if (a.startsWith("publish") || a.startsWith("password")) return "violet"
   if (a.startsWith("order.")) return "fuchsia"
+  if (a.startsWith("easydonate")) return "emerald"
   return "amber"
 }
 
@@ -232,6 +259,8 @@ export default function AdminPage() {
   const [wh, setWh] = useState<{ override: WheelOv | null; stats?: WheelStat } | null>(null)
   const [od, setOd] = useState<OrdersData | null>(null)
   const [rv, setRv] = useState<RevenueData | null>(null)
+  /* v9.33 — สถานะช่องทาง EasyDonate */
+  const [ed, setEd] = useState<EdStatus | null>(null)
   /* v9.32 — เป้าหมายลบ (ผู้เล่น / คำสั่งซื้อ) — ยืนยันผ่านกล่องยืนยันทุกครั้ง */
   const [delPlayerTarget, setDelPlayerTarget] = useState<{ cid: string; name: string; online: boolean } | null>(null)
   const [delOrderTarget, setDelOrderTarget] = useState<{ id: number; name: string; status: string; priceThb: number } | null>(null)
@@ -281,6 +310,10 @@ export default function AdminPage() {
   }, [])
   const loadRevenue = useCallback(async () => {
     try { setRv(await api<RevenueData>("/api/admin/revenue")) } catch (e) { if ((e as Error).message === "AUTH") setAuthed(false) }
+  }, [])
+  /* v9.33 — สถานะ EasyDonate (เข้าแท็บครั้งแรกเซิร์ฟเวอร์จะยิง auto-sync ให้เอง) */
+  const loadEd = useCallback(async () => {
+    try { setEd(await api<EdStatus>("/api/easydonate/status")) } catch (e) { if ((e as Error).message === "AUTH") setAuthed(false) }
   }, [])
 
   /* ═══ v9.32 — แจ้งเตือนสลิปรอตรวจแบบเรียลไทม์ ═══
@@ -384,6 +417,31 @@ export default function AdminPage() {
     } finally { setBusy(null) }
   }
 
+  /* ═══ v9.33 — EasyDonate: สั่งซิงก์ทันที + ผูกบริจาคกับออเดอร์ด้วยมือ ═══ */
+  async function syncEdNow() {
+    setBusy("edsync")
+    try {
+      const j = await api<{ ok: boolean; error: string | null; fetched: number; inserted: number; matched: { orderId: number }[]; pendingLeft: number }>("/api/easydonate/sync", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+      })
+      if (j.ok) toast.success("ซิงก์ EasyDonate แล้ว", { description: "ดึง " + j.fetched + " รายการ · เพิ่มใหม่ " + j.inserted + " · จับคู่สำเร็จ " + j.matched.length + " · ค้างรอ " + j.pendingLeft })
+      else toast.error("ซิงก์ไม่สำเร็จ: " + (j.error || "ไม่ทราบสาเหตุ"))
+      void loadEd(); void loadOrders(); void loadAudit()
+    } catch (e) {
+      toast.error((e as Error).message === "AUTH" ? "หมดเซสชัน กรุณาเข้าสู่ระบบใหม่" : "ซิงก์ไม่สำเร็จ: " + (e as Error).message)
+    } finally { setBusy(null) }
+  }
+  async function bindEd(d: EdDonationRow, orderId: number) {
+    setBusy("edbind" + d.id)
+    try {
+      await api("/api/easydonate/sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bind: { donationId: d.id, orderId } }) })
+      toast.success("ผูกบริจาคกับคำสั่งซื้อ #" + orderId + " แล้ว", { description: "อนุมัติและส่งเหรียญทันที (ผู้เล่นได้รับ ≤45 วิ)" })
+      void loadEd(); void loadOrders(); void loadAudit()
+    } catch (e) {
+      toast.error((e as Error).message === "AUTH" ? "หมดเซสชัน กรุณาเข้าสู่ระบบใหม่" : "ผูกไม่สำเร็จ: " + (e as Error).message)
+    } finally { setBusy(null) }
+  }
+
   const enterDashboard = useCallback(() => {
     setAuthed(true)
     void loadOverview()
@@ -440,6 +498,7 @@ export default function AdminPage() {
     if (v === "wheel" && !wh) void loadWheel()
     if (v === "orders" && !od) void loadOrders()
     if (v === "revenue" && !rv) void loadRevenue() /* v9.32 */
+    if (v === "easydonate") void loadEd() /* v9.33 — โหลดใหม่ทุกครั้ง เพื่อเห็นผล auto-sync */
   }
 
   async function refreshAll() {
@@ -454,6 +513,7 @@ export default function AdminPage() {
       tab === "wheel" ? loadWheel() : Promise.resolve(),
       tab === "orders" ? loadOrders() : Promise.resolve(),
       tab === "revenue" ? loadRevenue() : Promise.resolve(),
+      tab === "easydonate" ? loadEd() : Promise.resolve(),
     ])
     setBusy(null)
     toast.success("รีเฟรชข้อมูลแล้ว")
@@ -1092,7 +1152,7 @@ export default function AdminPage() {
                           </TableRow></TableHeader>
                           <TableBody className="[&>tr:nth-child(even)]:bg-white/[0.03]">
                             {od.orders.length === 0 && (
-                              <TableRow><TableCell colSpan={6}><EmptyState icon={ReceiptText} title="ยังไม่มีคำสั่งซื้อ" desc="เมื่อผู้เล่นสั่งซื้อเหรียญในเกม (ร้านค้า → เติมเหรียญด้วยพร้อมเพย์) รายการจะแสดงที่นี่" /></TableCell></TableRow>
+                              <TableRow><TableCell colSpan={6}><EmptyState icon={ReceiptText} title="ยังไม่มีคำสั่งซื้อ" desc="เมื่อผู้เล่นสั่งซื้อเหรียญในเกม (ร้านค้า → QR พร้อมเพย์ หรือ EasyDonate) รายการจะแสดงที่นี่" /></TableCell></TableRow>
                             )}
                             {od.orders.length > 0 && orderRows.length === 0 && (
                               <TableRow><TableCell colSpan={6}><EmptyState icon={Search} title="ไม่พบรายการที่ตรงกับตัวกรอง" desc="ลองเปลี่ยนคำค้นหาหรือเลือกสถานะอื่น" /></TableCell></TableRow>
@@ -1113,9 +1173,14 @@ export default function AdminPage() {
                                 </TableCell>
                                 <TableCell className="whitespace-nowrap text-xs"><span className="font-bold text-slate-100">🪙 {o.coins.toLocaleString("th-TH")}</span><span className="text-slate-500"> · ฿{o.priceThb}</span></TableCell>
                                 <TableCell>
-                                  <Button variant="outline" size="sm" className="h-7 px-2 text-[11px]" disabled={busy === "slip" + o.id} onClick={() => void openSlip(o)}>
-                                    <Eye className="mr-1 h-3 w-3" aria-hidden />ดูสลิป
-                                  </Button>
+                                  {/* v9.33 — easydonate = ไม่มีสลิป แสดงตราช่องทางแทน */}
+                                  {o.payVia === "easydonate" ? (
+                                    <Badge variant="outline" className="border-sky-700/60 text-sky-300">💠 EasyDonate</Badge>
+                                  ) : (
+                                    <Button variant="outline" size="sm" className="h-7 px-2 text-[11px]" disabled={busy === "slip" + o.id} onClick={() => void openSlip(o)}>
+                                      <Eye className="mr-1 h-3 w-3" aria-hidden />ดูสลิป
+                                    </Button>
+                                  )}
                                 </TableCell>
                                 <TableCell>
                                   <Badge variant="outline" className={o.status === "pending" ? "border-amber-700/60 text-amber-300" : o.status === "approved" ? "border-emerald-700/60 text-emerald-300" : "border-rose-700/60 text-rose-300"}>
@@ -1295,7 +1360,144 @@ export default function AdminPage() {
                       </CardContent>
                     </Card>
                   </div>
+                  {/* ═══ v9.33 — แยกช่องทางรายได้ + บริจาค EasyDonate ═══ */}
+                  <div className="grid gap-3 lg:grid-cols-2">
+                    <Card className="bg-slate-900/70 border-slate-800/80">
+                      <CardHeader className="pb-3">
+                        <CardTitle className="text-sm flex items-center gap-2.5">
+                          <span className={"h-7 w-7 rounded-lg grid place-items-center ring-1 ring-inset shrink-0 " + TONE.violet}>
+                            <Wallet className="h-3.5 w-3.5" aria-hidden />
+                          </span>
+                          แยกตามช่องทางชำระเงิน
+                        </CardTitle>
+                      </CardHeader>
+                      <CardContent className="space-y-3">
+                        <HBar label={"📱 QR PromptPay + สลิป · " + rv.channels.qr.n + " รายการ"} value={rv.channels.qr.revenue} max={Math.max(rv.channels.qr.revenue, rv.channels.easydonate.revenue, 1)} color="bg-violet-500" />
+                        <HBar label={"💠 EasyDonate · " + rv.channels.easydonate.n + " รายการ"} value={rv.channels.easydonate.revenue} max={Math.max(rv.channels.qr.revenue, rv.channels.easydonate.revenue, 1)} color="bg-sky-400" />
+                        <p className="text-[11px] text-slate-500">QR = ฿{rv.channels.qr.revenue.toLocaleString("th-TH")} · EasyDonate = ฿{rv.channels.easydonate.revenue.toLocaleString("th-TH")} (นับเฉพาะคำสั่งซื้อที่อนุมัติ)</p>
+                      </CardContent>
+                    </Card>
+                    <Card className="bg-slate-900/70 border-slate-800/80">
+                      <CardHeader className="pb-3">
+                        <CardTitle className="text-sm flex items-center gap-2.5">
+                          <span className={"h-7 w-7 rounded-lg grid place-items-center ring-1 ring-inset shrink-0 " + TONE.emerald}>
+                            <HeartHandshake className="h-3.5 w-3.5" aria-hidden />
+                          </span>
+                          บริจาค EasyDonate (ซิงก์แล้ว)
+                        </CardTitle>
+                      </CardHeader>
+                      <CardContent className="grid grid-cols-2 gap-3">
+                        <div className="rounded-xl bg-slate-950/60 p-3 ring-1 ring-inset ring-slate-800">
+                          <p className="text-[10px] text-slate-500">รวมยอดบริจาค</p>
+                          <p className="text-lg font-bold text-emerald-300">฿{rv.ed.sum.toLocaleString("th-TH")}</p>
+                          <p className="text-[10px] text-slate-500">{rv.ed.donations} รายการจาก easydonate.app</p>
+                        </div>
+                        <div className="rounded-xl bg-slate-950/60 p-3 ring-1 ring-inset ring-slate-800">
+                          <p className="text-[10px] text-slate-500">จับคู่ / ยังไม่ผูก</p>
+                          <p className="text-lg font-bold text-slate-100">{rv.ed.matched} / {rv.ed.unmatched}</p>
+                          <p className="text-[10px] text-slate-500">ยังไม่ผูก = ดูได้ในแท็บ EasyDonate</p>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  </div>
                   <p className="text-[11px] text-slate-500">รายงานนับเฉพาะคำสั่งซื้อสถานะ &quot;อนุมัติแล้ว&quot; · จัดกลุ่มตามเวลาที่แอดมินตัดสินใจ (decidedAt) · การลบคำสั่งซื้อในแท็บคำสั่งซื้อจะทำให้ยอดในรายงานนี้ลดลงด้วย</p>
+                </>
+              )}
+            </TabsContent>
+
+            {/* ═══ v9.33 — EasyDonate ═══ */}
+            <TabsContent value="easydonate" className="space-y-5">
+              <SectionHead icon={HeartHandshake} tone="emerald" title="EasyDonate" desc="ช่องทางบริจาคอัตโนมัติ — ผู้เล่นจ่ายผ่านหน้าบริจาค easydonate.app (PromptPay/TrueMoney) ระบบซิงก์รายการแล้วจับคู่คำสั่งซื้อส่งเหรียญเอง"
+                right={<div className="flex gap-2">
+                  <Button size="sm" variant="ghost" onClick={loadEd} className="text-slate-300 hover:bg-slate-800"><RefreshCw className="h-4 w-4 mr-1" /> รีเฟรช</Button>
+                  <Button size="sm" className={BTN_GRAD} disabled={busy === "edsync" || !!ed && !ed.configured} onClick={() => void syncEdNow()}>
+                    <RefreshCw className={"h-4 w-4 mr-1 " + (busy === "edsync" ? "animate-spin" : "")} aria-hidden /> ซิงก์ทันที
+                  </Button>
+                </div>} />
+              {!ed ? (
+                <Card className="bg-slate-900/70 border-slate-800/80"><CardContent className="py-10"><Loading label="กำลังเชื่อมต่อ EasyDonate" /></CardContent></Card>
+              ) : !ed.configured ? (
+                <Card className="bg-slate-900/70 border-slate-800/80"><CardContent className="py-10">
+                  <EmptyState icon={HeartHandshake} title="ยังไม่ตั้งค่า API key" desc={ed.hint || "ใส่ EASYDONATE_API_KEY ใน .env ของเซิร์ฟเวอร์ก่อน"} />
+                </CardContent></Card>
+              ) : (
+                <>
+                  <Card className={"bg-gradient-to-br border " + (ed.connected ? "from-emerald-950/50 to-slate-900/70 border-emerald-800/40" : "from-rose-950/50 to-slate-900/70 border-rose-800/40")}>
+                    <CardContent className="p-5 flex flex-wrap items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <p className="text-[11px] text-slate-400">สถานะการเชื่อมต่อ api.easydonate.app</p>
+                        <p className="text-xl font-bold text-white leading-tight flex items-center gap-2">
+                          {ed.connected ? "✅ เชื่อมต่อแล้ว" : "❌ เชื่อมต่อไม่ได้"}
+                          {ed.account && <span className="text-sm font-medium text-slate-300">@{ed.account.username}{ed.account.displayName && ed.account.displayName !== ed.account.username ? " (" + ed.account.displayName + ")" : ""}</span>}
+                        </p>
+                        <p className="text-[11px] text-slate-500 mt-1 font-mono">key {ed.key || "—"}{ed.donateUrl ? " · " : ""}{ed.donateUrl && <a href={ed.donateUrl} target="_blank" rel="noreferrer" className="text-emerald-300 underline decoration-dotted">หน้าบริจาค {ed.donateUrl.replace("https://", "")} ↗</a>}</p>
+                        {ed.lastError && <p className="text-[11px] text-rose-300 mt-1" title={ed.lastError}>⚠️ {ed.lastError}</p>}
+                      </div>
+                      {ed.sync && (
+                        <div className="text-[11px] text-slate-400 max-w-[300px]">
+                          <p>ซิงก์ล่าสุด: ดึง {ed.sync.fetched} · เพิ่ม {ed.sync.inserted} · จับคู่ {ed.sync.matched}{!ed.sync.ok ? " · ⚠️ " + (ed.sync.error || "") : ""}</p>
+                          <p className="text-slate-500">ระบบซิงก์อัตโนมัติเมื่อมีออเดอร์รอจับคู่ (ช่องว่าง ≥60 วิ)</p>
+                        </div>
+                      )}
+                    </CardContent>
+                  </Card>
+
+                  {ed.totals && (
+                    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                      <StatCard icon={CircleDollarSign} tone="emerald" label="ยอดบริจาครวม" value={"฿" + ed.totals.sum.toLocaleString("th-TH")} sub={ed.totals.donations + " รายการจาก EasyDonate"} />
+                      <StatCard icon={CheckCircle2} tone="violet" label="จับคู่สำเร็จ" value={ed.totals.matched.toLocaleString("th-TH")} sub={"ส่งเหรียญแล้ว ฿" + (ed.totals.matchedSum || 0).toLocaleString("th-TH")} />
+                      <StatCard icon={Clock3} tone="amber" label="ยังไม่ผูกออเดอร์" value={ed.totals.unmatched.toLocaleString("th-TH")} sub="บริจาคที่ยังไม่ตรงกับคำสั่งซื้อ" />
+                      <StatCard icon={ReceiptText} tone="fuchsia" label="ออเดอร์ ED รอจับคู่" value={ed.totals.pendingOrders.toLocaleString("th-TH")} sub="คำสั่งซื้อ payVia=EasyDonate ที่ยัง pending" />
+                    </div>
+                  )}
+
+                  <Card className="bg-slate-900/70 border-slate-800/80">
+                    <CardHeader className="pb-3 border-b border-slate-800/60">
+                      <CardTitle className="text-sm font-semibold text-slate-300">รายการบริจาคล่าสุด (ซิงก์จาก EasyDonate)</CardTitle>
+                    </CardHeader>
+                    <CardContent className="p-0">
+                      <div className={SCROLL_CLS + " max-h-[480px]"}>
+                        <Table>
+                          <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-slate-950/95 [&_th]:backdrop-blur [&_th]:border-b [&_th]:border-slate-800/80"><TableRow className="bg-slate-950/60 hover:bg-slate-950/60">
+                            <TableHead>เวลา</TableHead><TableHead>ผู้บริจาค</TableHead><TableHead>จำนวน</TableHead><TableHead>ช่องทาง</TableHead><TableHead>การจับคู่</TableHead>
+                          </TableRow></TableHeader>
+                          <TableBody className="[&>tr:nth-child(even)]:bg-white/[0.03]">
+                            {(ed.recent || []).length === 0 && (
+                              <TableRow><TableCell colSpan={5}><EmptyState icon={HeartHandshake} title="ยังไม่มีรายการบริจาค" desc="เมื่อมีผู้เล่นบริจาคผ่านหน้า EasyDonate รายการจะถูกซิงก์เข้ามาที่นี่ (กด ซิงก์ทันที เพื่อตรวจเดี๋ยวนั้น)" /></TableCell></TableRow>
+                            )}
+                            {(ed.recent || []).map(d => {
+                              const thb = Math.round(d.amount)
+                              const cand = !d.matchedOrderId && od ? od.orders.find(o => o.payVia === "easydonate" && o.status === "pending" && o.priceThb === thb) || null : null
+                              return (
+                                <TableRow key={d.id}>
+                                  <TableCell className="text-xs text-slate-400 whitespace-nowrap">{fmtTime(d.donatedAt || d.syncedAt)}</TableCell>
+                                  <TableCell>
+                                    <p className="truncate text-xs font-medium text-slate-200">{d.name || "(ไม่ระบุชื่อ)"}</p>
+                                    {d.message && <p className="max-w-[200px] truncate text-[10px] text-slate-500" title={d.message}>💬 {d.message}</p>}
+                                    <p className="font-mono text-[10px] text-slate-600">{d.extId.slice(0, 14)}…</p>
+                                  </TableCell>
+                                  <TableCell className="whitespace-nowrap text-xs"><span className="font-bold text-emerald-300">฿{d.amount.toLocaleString("th-TH")}</span><span className="text-slate-500"> {d.currency}</span></TableCell>
+                                  <TableCell className="text-xs text-slate-300">{d.channel || "—"}</TableCell>
+                                  <TableCell>
+                                    {d.matchedOrderId ? (
+                                      <Badge variant="outline" className="border-emerald-700/60 text-emerald-300">✅ ออเดอร์ #{d.matchedOrderId}</Badge>
+                                    ) : cand ? (
+                                      <Button size="sm" className="h-7 bg-emerald-600 px-2.5 text-[11px] text-white hover:bg-emerald-500" disabled={busy === "edbind" + d.id} onClick={() => void bindEd(d, cand.id)} title="อนุมัติคำสั่งซื้อนี้ด้วยบริจาครายการนี้">
+                                        ผูกกับ #{cand.id} (฿{cand.priceThb})
+                                      </Button>
+                                    ) : (
+                                      <span className="text-[11px] text-amber-300">ยังไม่ผูก{od && od.orders.some(o => o.payVia === "easydonate" && o.status === "pending") ? " — ยอดไม่ตรงออเดอร์ที่รอ" : ""}</span>
+                                    )}
+                                  </TableCell>
+                                </TableRow>
+                              )
+                            })}
+                          </TableBody>
+                        </Table>
+                      </div>
+                    </CardContent>
+                  </Card>
+                  <p className="text-[11px] text-slate-500">การจับคู่อัตโนมัติ: จำนวนบริจาค (ปัดเป็นบาท) ต้องเท่ากับราคาแพ็กเกจของคำสั่งซื้อ payVia=EasyDonate ที่ยังรอ · อนุมัติแล้วสร้างการส่งเหรียญทันที (≤45 วิ) เข้าบันทึกกิจกรรมทุกครั้ง · ปุ่ม &quot;ผูกกับ #id&quot; = อนุมัติด้วยมือเมื่อยอดบริจาคตรงกับออเดอร์ที่รอ</p>
                 </>
               )}
             </TabsContent>

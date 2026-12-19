@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { edConfigured, edMe, edDonateUrl } from "@/lib/easydonate";
 
 export const runtime = "nodejs";
 
@@ -86,6 +87,26 @@ export async function GET(req: NextRequest) {
     let wheel: unknown = null;
     try { wheel = wheelRow ? JSON.parse(wheelRow.value) : null; } catch { wheel = null; }
 
+    /* ═══ v9.33 — ช่องทางชำระเงิน EasyDonate ═══
+       URL หน้าบริจาคเก็บใน Setting (edDonateUrl) ให้ heartbeat เร็ว ไม่รอ API ภายนอก
+       รีเฟรชพื้นหลังผ่าน edMe() (cache 10 นาที + dedupe ใน lib) — ยังไม่มี = คืน null รอบแรก */
+    const edOn = edConfigured();
+    let edUrl: string | null = null;
+    if (edOn) {
+      try {
+        const edRow = await db.setting.findUnique({ where: { key: "edDonateUrl" } });
+        edUrl = edRow?.value || null;
+        void edMe().then(me => {
+          const u = edDonateUrl(me);
+          if (u) db.setting.upsert({
+            where: { key: "edDonateUrl" },
+            create: { key: "edDonateUrl", value: u },
+            update: { value: u },
+          }).catch(() => {});
+        }).catch(() => {});
+      } catch { edUrl = null; }
+    }
+
     return NextResponse.json(
       {
         ok: true,
@@ -94,6 +115,7 @@ export async function GET(req: NextRequest) {
         wheel,
         grants: grants.map(g => ({ gid: g.id, amount: g.amount, note: g.note })),
         rejs: rejs.map(r => ({ oid: r.id, coins: r.coins, priceThb: r.priceThb, note: r.adminNote, at: r.decidedAt ? r.decidedAt.toISOString() : null })),
+        ed: { on: edOn, url: edUrl },
       },
       { headers: CORS },
     );

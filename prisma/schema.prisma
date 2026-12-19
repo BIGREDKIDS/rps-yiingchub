@@ -102,12 +102,33 @@ model CoinOrder {
   slip      String?   // สลิป (data:image/jpeg;base64,... ย่อแล้วจากเกม)
   status    String    @default("pending") // pending | approved | rejected
   adminNote String?
+  payVia    String    @default("qr") // v9.33 — qr (PromptPay+สลิป) | easydonate (บริจาคผ่าน EasyDonate จับคู่อัตโนมัติ)
   createdAt DateTime  @default(now())
   decidedAt DateTime? // เวลาที่แอดมินตัดสินใจ
   grantedAt DateTime? // เวลาที่เหรียญเข้าระบบส่ง (Grant)
 
   @@index([status, createdAt])
   @@index([cid])
+}
+
+// ═══ v9.33 — ช่องทางชำระเงิน EasyDonate (api.easydonate.app · ซิงก์บริจาค → จับคู่ออเดอร์อัตโนมัติ) ═══
+
+model EasyDonateDonation {
+  id             Int       @id @default(autoincrement())
+  extId          String    @unique // transaction id จาก EasyDonate (กันซ้ำเมื่อซิงก์ซ้ำ)
+  name           String?   // ชื่อผู้บริจาค
+  amount         Float     // จำนวนเงิน (บาท)
+  currency       String    @default("THB")
+  channel        String?   // PROMPTPAY | TRUEMONEY | SLIP_VERIFY | FEELFREEPAY | ...
+  message        String?   // ข้อความจากผู้บริจาค
+  donatedAt      DateTime? // เวลาบริจาคตามแพลตฟอร์ม
+  syncedAt       DateTime  @default(now()) // เวลาที่เซิร์ฟเวอร์ดึงเข้ามา
+  matchedOrderId Int?      // CoinOrder.id ที่จับคู่สำเร็จ (null = ยังไม่ผูก)
+  matchedAt      DateTime?
+  raw            String?   // JSON ดิบจาก EasyDonate เก็บไว้ตรวจย้อนหลัง
+
+  @@index([donatedAt])
+  @@index([matchedOrderId])
 }
 
 model TourMatch {

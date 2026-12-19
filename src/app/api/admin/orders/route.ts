@@ -30,7 +30,7 @@ export async function GET(req: NextRequest) {
     const [rows, pending, approvedAll, revAll, coinsAll, approvedToday, revToday, pendingOldest] = await Promise.all([
       db.coinOrder.findMany({
         orderBy: { id: "desc" }, take: 120,
-        select: { id: true, cid: true, name: true, pkg: true, coins: true, priceThb: true, status: true, adminNote: true, createdAt: true, decidedAt: true, grantedAt: true },
+        select: { id: true, cid: true, name: true, pkg: true, coins: true, priceThb: true, status: true, adminNote: true, payVia: true, createdAt: true, decidedAt: true, grantedAt: true },
       }),
       db.coinOrder.count({ where: { status: "pending" } }),
       db.coinOrder.count({ where: { status: "approved" } }),

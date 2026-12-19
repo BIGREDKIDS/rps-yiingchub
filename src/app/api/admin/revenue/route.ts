@@ -7,8 +7,9 @@ export const runtime = "nodejs";
 
 /* ═══ v9.32 — รายงานรายได้รายเดือน (แดชบอร์ดแอดมิน) ═══
    GET /api/admin/revenue
-   → { months, daily30, totals, tops, pkgs, thisMonth, prevMonth }
-   นับเฉพาะคำสั่งซื้อ status="approved" · จัดกลุ่มตามเดือนของ decidedAt ?? createdAt (ปฏิทินไทย +07) */
+   → { months, daily30, totals, tops, pkgs, thisMonth, prevMonth, channels, ed }
+   นับเฉพาะคำสั่งซื้อ status="approved" · จัดกลุ่มตามเดือนของ decidedAt ?? createdAt (ปฏิทินไทย +07)
+   v9.33 — แยกช่องทางรายได้ QR PromptPay vs EasyDonate + สรุปบริจาคที่ซิงก์เข้ามา */
 
 type Agg = { revenue: number; coins: number; n: number; buyers: Set<string> };
 
@@ -27,7 +28,7 @@ export async function GET(req: NextRequest) {
     const rows = await db.coinOrder.findMany({
       where: { status: "approved" },
       orderBy: { id: "asc" },
-      select: { id: true, cid: true, name: true, pkg: true, coins: true, priceThb: true, createdAt: true, decidedAt: true },
+      select: { id: true, cid: true, name: true, pkg: true, coins: true, priceThb: true, payVia: true, createdAt: true, decidedAt: true },
     });
 
     // ── จัดกลุ่มรายเดือน ──
@@ -88,6 +89,35 @@ export async function GET(req: NextRequest) {
     const prevKey = idx > 0 ? months[idx - 1].m : (idx === -1 && months.length > 0 ? months[months.length - 1].m : null);
     const prevA = prevKey ? byMonth.get(prevKey) : null;
 
+    /* ═══ v9.33 — แยกช่องทางรายได้ + สรุปบริจาค EasyDonate ═══ */
+    const chQr = { n: 0, revenue: 0, coins: 0 };
+    const chEd = { n: 0, revenue: 0, coins: 0 };
+    const chByMonth = new Map<string, { qr: number; ed: number }>();
+    for (const r of rows) {
+      const t = r.payVia === "easydonate" ? chEd : chQr;
+      t.n += 1; t.revenue += r.priceThb; t.coins += r.coins;
+      const mk = monthKey(r.decidedAt ?? r.createdAt);
+      const m = chByMonth.get(mk) || { qr: 0, ed: 0 };
+      if (r.payVia === "easydonate") m.ed += r.priceThb; else m.qr += r.priceThb;
+      chByMonth.set(mk, m);
+    }
+    const channels = {
+      qr: chQr,
+      easydonate: chEd,
+      months: [...chByMonth.entries()].sort((x, y) => (x[0] < y[0] ? -1 : 1)).map(([m, v]) => ({ m, ...v })),
+    };
+    const [edCnt, edSum, edMatched] = await Promise.all([
+      db.easyDonateDonation.count(),
+      db.easyDonateDonation.aggregate({ _sum: { amount: true } }),
+      db.easyDonateDonation.count({ where: { matchedOrderId: { not: null } } }),
+    ]);
+    const ed = {
+      donations: edCnt,
+      sum: edSum._sum.amount ?? 0,
+      matched: edMatched,
+      unmatched: edCnt - edMatched,
+    };
+
     return NextResponse.json({
       months,
       daily30,
@@ -101,6 +131,8 @@ export async function GET(req: NextRequest) {
       pkgs,
       thisMonth: { m: nowM, revenue: thisA.revenue, coins: thisA.coins, n: thisA.n, buyers: thisA.buyers.size },
       prevMonth: prevA && prevKey ? { m: prevKey, revenue: prevA.revenue, coins: prevA.coins, n: prevA.n, buyers: prevA.buyers.size } : null,
+      channels,
+      ed,
     });
   } catch {
     return NextResponse.json({ error: "ผิดพลาด" }, { status: 400 });
