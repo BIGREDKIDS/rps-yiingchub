@@ -191,4 +191,9 @@ PY
 # sanitized build script ถูกสแกน secret อัตโนมัติใน Python ด้านบน (build_apk.sh:sanitized อยู่ในรายการ)
 # payload สำหรับ GitHub Actions sync-from-host (repo BIGREDKIDS/rps-yiingchub — workflow ดึงจาก __ghsync/ เอง)
 python3 "$P/scripts/gh_sync_payload.py"
+
+echo "── [8/7] re-sync ไฟล์เผยแพร่เข้า .next/standalone/public อีกรอบ (บทเรียน Task 51: [7/7] สร้าง __ghsync payload หลัง [2b/7] — ถ้าไม่ sync ซ้ำ :81 จะเสิร์ฟ manifest/payload เวอร์ชันเก่า)"
+if [ -d "$P/.next/standalone/public" ]; then
+  cp -r "$PUB/." "$P/.next/standalone/public/" && echo "  re-synced → .next/standalone/public"
+fi
 echo "DEPLOY_OK — เซิร์ฟเวอร์อัปเดตออนไลน์ที่ $PUBURL เวอร์ชั่น $VER (GitHub sync payload พร้อม — Actions sync-from-host จะ commit อัตโนมัติ)"
